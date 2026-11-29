@@ -15,6 +15,7 @@
 #include "pressure_sensor_mock.hpp"
 #include "service/openppressod_service_impl.hpp"
 #include "state_manager/brew_profile_manager.hpp"
+#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/status_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
@@ -127,22 +128,29 @@ protected:
     ON_CALL(*core, getTemperatureSensor(libopenpresso_config_labels::TEMPERATURE_SENSOR_LABEL))
       .WillByDefault(Return(temperature));
     ON_CALL(*core, getLogicalOutput(_)).WillByDefault(Return(led));
+    ON_CALL(*profiler, registerStepChangeCallback(_)).WillByDefault([this](const auto& callback) {
+      profilerCallback = callback;
+      return libopenpresso::callback_descriptor_t{};
+    });
 
     auto config =
       OpenpressodConfig::fromString("[global]\ndaemon_data_directory = '" + directory.string() + "'\n");
     auto leds = std::make_unique<LedsHandler>(core);
     auto status = std::make_unique<StatusManager>(core, config, std::move(leds));
     auto state = std::make_unique<StateManager>(core, std::move(status));
-    auto brewTimer = state->brewTimer();
     auto profileManager = std::make_unique<BrewProfileManager>(config);
     profileManager->loadDefaultProfile();
     auto settings = std::make_unique<UserSettingsManager>(config);
     settings->loadDefaultSettings();
     historyManager = std::make_shared<BrewHistoryManager>(core, history, config);
-    dispatcher = std::make_shared<AsyncEventDispatcher>(
-      std::move(state), std::move(profileManager), std::move(settings), historyManager, history);
+    dispatcher = std::make_shared<AsyncEventDispatcher>(std::move(state),
+                                                        std::move(profileManager),
+                                                        std::move(settings),
+                                                        std::make_shared<BrewTimer>(),
+                                                        historyManager,
+                                                        history);
     service = std::make_unique<OpenpressodServiceImpl>(
-      dispatcher, historyManager, core, std::move(brewTimer), profiles, history);
+      dispatcher, historyManager, core, std::make_shared<BrewTimer>(), profiles, history);
     grpc::ServerBuilder builder;
     builder.RegisterService(service.get());
     server = builder.BuildAndStart();
@@ -288,6 +296,7 @@ protected:
   std::shared_ptr<NiceMock<MockLibopenpressoCore>> core =
     std::make_shared<NiceMock<MockLibopenpressoCore>>();
   std::shared_ptr<NiceMock<MockBrewProfiler>> profiler = std::make_shared<NiceMock<MockBrewProfiler>>();
+  MockBrewProfiler::callback_t profilerCallback;
   std::shared_ptr<NiceMock<MockTemperatureController>> brewController =
     std::make_shared<NiceMock<MockTemperatureController>>();
   std::shared_ptr<BrewHistoryManager> historyManager;
@@ -301,6 +310,39 @@ protected:
   std::unique_ptr<grpc::Server> server;
   std::unique_ptr<OpenpressoDaemon::Stub> stub;
 };
+
+TEST_F(DatabaseRpcTest, PoweringOffBeforeStepZeroRecordsNoSamples)
+{
+  ASSERT_TRUE(profilerCallback);
+  auto active = std::make_shared<bool>(false);
+  ON_CALL(*profiler, isActive()).WillByDefault([active] { return *active; });
+  EXPECT_CALL(*profiler, activate()).WillOnce([active] { *active = true; });
+
+  PowerState power;
+  power.set_value(true);
+  Empty empty;
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::setPowerState, power, empty).ok());
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::startBrew, Empty{}, empty).ok());
+  BrewState brew;
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::getBrewState, Empty{}, brew).ok());
+  ASSERT_TRUE(brew.isactive());
+  ASSERT_TRUE(brew.has_brewid());
+
+  EXPECT_CALL(*profiler, deactivate()).WillOnce([this, active] {
+    // A profiler worker can reach step 0 while deactivation is joining it.
+    profilerCallback(MockBrewProfiler::step_index_t{0});
+    profilerCallback(MockBrewProfiler::stopped_flag_t{});
+    *active = false;
+  });
+  power.set_value(false);
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::setPowerState, power, empty).ok());
+
+  const auto [status, messages] = readEntry(brew.brewid());
+  ASSERT_TRUE(status.ok()) << status.error_message();
+  ASSERT_EQ(2U, messages.size());
+  EXPECT_TRUE(messages.front().has_brewhistorystart());
+  EXPECT_TRUE(messages.back().has_brewhistorystop());
+}
 
 TEST_F(DatabaseRpcTest, ProfileCrudPreservesCompleteDataMetadataAnd64BitIds)
 {

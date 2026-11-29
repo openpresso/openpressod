@@ -12,6 +12,7 @@
 #include "service/brew_history_stream_reactor.hpp"
 #include "service/service_manager.hpp"
 #include "state_manager/brew_profile_manager.hpp"
+#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/status_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
@@ -40,7 +41,7 @@ Daemon::Daemon(const std::string& configPath)
   auto stateManager = std::make_unique<StateManager>(core, std::move(statusManager));
   auto profileManager = setupBrewProfileManager(config);
   auto settingsManager = setupUserSettingsManager(config);
-  auto brewTimer = stateManager->brewTimer();
+  auto brewTimer = std::make_shared<BrewTimer>();
   auto profilesRepository =
     std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(config.profilesDatabasePath());
 
@@ -54,6 +55,7 @@ Daemon::Daemon(const std::string& configPath)
   auto dispatcher = std::make_shared<AsyncEventDispatcher>(std::move(stateManager),
                                                            std::move(profileManager),
                                                            std::move(settingsManager),
+                                                           brewTimer,
                                                            brewHistoryManager,
                                                            historyRepository);
 

@@ -4,6 +4,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <future>
 #include <utility>
 
@@ -17,15 +19,27 @@ namespace openpressod
 class OpenpressodConfig;
 
 class BrewHistorySampler {
+  enum class Preparation : uint8_t {
+    Waiting,
+    Ready,
+    Cancelled,
+  };
+
 public:
   BrewHistorySampler(const libopenpresso::CorePtr& core,
                      std::chrono::steady_clock::duration samplingInterval);
 
+  void prepareSampling();
+
   template <typename T>
   void startSampling(T&& callback)
   {
-    setCurrentStep(0);
     auto task = [stop = m_samplingStopFlag.get_future(), callback = std::forward<T>(callback), this] {
+      m_preparation.wait(Preparation::Waiting, std::memory_order_acquire);
+      if (m_preparation.load(std::memory_order_acquire) != Preparation::Ready) {
+        return;
+      }
+
       auto nextSample = std::chrono::steady_clock::now();
       // NOLINTBEGIN(cppcoreguidelines-avoid-do-while)
       do {
@@ -50,6 +64,7 @@ private:
   libopenpresso::PressureSensorPtr m_pressureSensor;
   libopenpresso::WeightSensorPtr m_weightSensor;
   std::chrono::steady_clock::duration m_samplingInterval;
+  std::atomic<Preparation> m_preparation = Preparation::Waiting;
   std::atomic<size_t> m_currentStep = 0;
   std::future<void> m_sampligTask;
   std::promise<void> m_samplingStopFlag;

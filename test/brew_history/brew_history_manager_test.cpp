@@ -117,6 +117,13 @@ protected:
     stub = OpenpressoDaemon::NewStub(server->InProcessChannel(grpc::ChannelArguments{}));
   }
 
+  void startBrew(DatabaseId id, BrewProfile profile)
+  {
+    manager->prepareForBrew();
+    manager->startBrew(id, std::move(profile));
+    manager->setCurrentStep(0);
+  }
+
   void shutdown()
   {
     streams.clear();
@@ -197,7 +204,7 @@ TEST_F(BrewHistoryManagerTest, StreamsStartMetadataProfileAndLiveSamplesWithStep
   const auto expectedProfile = profile.SerializeAsString();
   const auto id = history->createEmptyEntry().get();
   const auto before = std::chrono::system_clock::now();
-  manager->startBrew(id, profile);
+  startBrew(id, profile);
   profile.set_name("Edited after starting");
   auto& stream = subscribe(id);
   BrewHistoryStream message;
@@ -231,7 +238,7 @@ TEST_F(BrewHistoryManagerTest, LateSubscriberReceivesTheSameBufferedPrefixThenLi
 {
   startServer();
   const auto id = history->createEmptyEntry().get();
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   auto& first = subscribe(id);
   std::vector<BrewHistoryStream> prefix(4);
   for (auto& message : prefix) {
@@ -262,7 +269,7 @@ TEST_F(BrewHistoryManagerTest, StopPersistsExactlyTheSamplesDeliveredToLiveSubsc
   startServer();
   const auto id = history->createEmptyEntry().get();
   const auto profile = makeProfile();
-  manager->startBrew(id, profile);
+  startBrew(id, profile);
   auto& live = subscribe(id);
   std::vector<BrewHistoryStream> messages(3);
   for (auto& message : messages) {
@@ -294,11 +301,33 @@ TEST_F(BrewHistoryManagerTest, StopPersistsExactlyTheSamplesDeliveredToLiveSubsc
   }
 }
 
+TEST_F(BrewHistoryManagerTest, StopBeforeStepZeroStreamsAndPersistsNoSamples)
+{
+  startServer();
+  const auto id = history->createEmptyEntry().get();
+  manager->prepareForBrew();
+  manager->startBrew(id, makeProfile());
+  auto& live = subscribe(id);
+  BrewHistoryStream message;
+  ASSERT_TRUE(live.next(message));
+  ASSERT_TRUE(message.has_brewhistorystart());
+
+  manager->stopBrew();
+  const auto tail = readToEnd(live);
+  ASSERT_EQ(1U, tail.size());
+  EXPECT_TRUE(tail.front().has_brewhistorystop());
+
+  const auto replay = readToEnd(subscribe(id));
+  ASSERT_EQ(2U, replay.size());
+  EXPECT_TRUE(replay.front().has_brewhistorystart());
+  EXPECT_TRUE(replay.back().has_brewhistorystop());
+}
+
 TEST_F(BrewHistoryManagerTest, CancellingOneActiveSubscriberLeavesOtherSubscribersAndSamplingRunning)
 {
   startServer();
   const auto id = history->createEmptyEntry().get();
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   auto& cancelled = subscribe(id);
   auto& live = subscribe(id);
   BrewHistoryStream message;
@@ -327,7 +356,7 @@ TEST_F(BrewHistoryManagerTest, ConsecutiveBrewsResetStepSamplesAndProfileWithout
     const auto id = history->createEmptyEntry().get();
     ids.push_back(id);
     manager->setCurrentStep(99);
-    manager->startBrew(id, makeProfile(name));
+    startBrew(id, makeProfile(name));
     manager->stopBrew();
     const auto replay = readToEnd(subscribe(id));
     ASSERT_EQ(3U, replay.size());
@@ -344,7 +373,7 @@ TEST_F(BrewHistoryManagerTest, MissingEntryAndCancellingTheLastSubscriberDoNotIn
 {
   startServer();
   const auto id = history->createEmptyEntry().get();
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   BrewHistoryStream message;
   auto& missing = subscribe(id + 1);
   EXPECT_FALSE(missing.next(message));
@@ -378,7 +407,7 @@ TEST_F(BrewHistoryManagerTest, DestructionStopsAnActiveSamplerWithoutWaitingForT
 {
   startServer("01:00:00");
   const auto id = history->createEmptyEntry().get();
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   auto& stream = subscribe(id);
   BrewHistoryStream message;
   ASSERT_TRUE(stream.next(message));
@@ -394,10 +423,10 @@ TEST_F(BrewHistoryManagerTest, CompletedHistoryCanBeReadWhileAnotherBrewIsActive
 {
   startServer("01:00:00");
   const auto completedId = history->createEmptyEntry().get();
-  manager->startBrew(completedId, makeProfile("Completed"));
+  startBrew(completedId, makeProfile("Completed"));
   manager->stopBrew();
   const auto activeId = history->createEmptyEntry().get();
-  manager->startBrew(activeId, makeProfile("Active"));
+  startBrew(activeId, makeProfile("Active"));
   const auto completed = readToEnd(subscribe(completedId));
   ASSERT_EQ(3U, completed.size());
   EXPECT_EQ("Completed", completed.front().brewhistorystart().profile().name());
@@ -420,7 +449,7 @@ TEST_F(BrewHistoryManagerTest, RepeatedStopAndIdleStopDoNotCreateOrModifyHistory
   manager->stopBrew();
   manager->stopBrew();
   const auto id = history->createEmptyEntry().get();
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   manager->stopBrew();
   manager->stopBrew();
   const auto replay = readToEnd(subscribe(id));
@@ -437,7 +466,7 @@ TEST_F(BrewHistoryManagerTest, BrewWithoutSubscribersIsPersistedAndSurvivesRepos
   startServer("01:00:00");
   const auto id = history->createEmptyEntry().get();
   const auto profile = makeProfile();
-  manager->startBrew(id, profile);
+  startBrew(id, profile);
   manager->stopBrew();
   // Destruction drains the manager queue; reopening must wait for the repository queue as well.
   shutdown();
@@ -474,7 +503,7 @@ TEST_F(BrewHistoryManagerTest, ActiveAndCompletedEntriesKeepRepositoryIdsAboveUi
   const auto id = history->createEmptyEntry().get();
   ASSERT_GT(id, std::numeric_limits<uint32_t>::max());
   startServer("01:00:00");
-  manager->startBrew(id, makeProfile());
+  startBrew(id, makeProfile());
   auto& live = subscribe(id);
   BrewHistoryStream message;
   ASSERT_TRUE(live.next(message));

@@ -42,6 +42,11 @@ void BrewHistoryManager::removeStreamReactor(const BrewHistoryStreamReactor* rea
   m_executor.executeDiscardResult(&BrewHistoryManager::doRemoveStreamReactor, this, reactor);
 }
 
+void BrewHistoryManager::prepareForBrew()
+{
+  m_sampler.prepareSampling();
+}
+
 void BrewHistoryManager::startBrew(DatabaseId brewId, BrewProfile profile)
 {
   m_executor.executeDiscardResult(&BrewHistoryManager::doStartBrew, this, brewId, std::move(profile));

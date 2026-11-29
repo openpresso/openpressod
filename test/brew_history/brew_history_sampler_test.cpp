@@ -52,7 +52,9 @@ protected:
   void start(std::chrono::steady_clock::duration interval = 10ms)
   {
     sampler = std::make_unique<BrewHistorySampler>(core, interval);
+    sampler->prepareSampling();
     sampler->startSampling([this](auto... values) { capture(values...); });
+    sampler->setCurrentStep(0);
   }
 
   void capture(auto... values)
@@ -91,6 +93,29 @@ TEST_F(BrewHistorySamplerTest, FirstSampleIsImmediateAndPreservesSignedMetrics)
   ASSERT_TRUE(waitFor(1));
   sampler->stopSampling();
   EXPECT_THAT(samples, testing::ElementsAre(Sample{8'500, -200, -300, 0}));
+}
+
+TEST_F(BrewHistorySamplerTest, StepZeroBeforeSamplerStartupIsLatched)
+{
+  sampler = std::make_unique<BrewHistorySampler>(core, 1h);
+  sampler->prepareSampling();
+  sampler->setCurrentStep(0);
+  sampler->startSampling([this](auto... values) { capture(values...); });
+  ASSERT_TRUE(waitFor(1));
+  sampler->stopSampling();
+  EXPECT_THAT(samples, testing::ElementsAre(Sample{8'500, -200, -300, 0}));
+}
+
+TEST_F(BrewHistorySamplerTest, StopBeforeStepZeroSkipsSensorReads)
+{
+  EXPECT_CALL(*pressure, getPressure()).Times(0);
+  EXPECT_CALL(*weight, getWeight()).Times(0);
+  EXPECT_CALL(*weight, getFlowRate()).Times(0);
+  sampler = std::make_unique<BrewHistorySampler>(core, 1h);
+  sampler->prepareSampling();
+  sampler->startSampling([this](auto... values) { capture(values...); });
+  sampler->stopSampling();
+  EXPECT_TRUE(samples.empty());
 }
 
 TEST_F(BrewHistorySamplerTest, SamplesPeriodicallyAtTheConfiguredInterval)
@@ -143,7 +168,9 @@ TEST_F(BrewHistorySamplerTest, StopBeforeStartAndRepeatedStopAreHarmless)
   sampler = std::make_unique<BrewHistorySampler>(core, 1h);
   EXPECT_NO_THROW(sampler->stopSampling());
   EXPECT_NO_THROW(sampler->stopSampling());
+  sampler->prepareSampling();
   sampler->startSampling([this](auto... values) { capture(values...); });
+  sampler->setCurrentStep(0);
   ASSERT_TRUE(waitFor(1));
   EXPECT_NO_THROW(sampler->stopSampling());
   EXPECT_NO_THROW(sampler->stopSampling());
@@ -155,10 +182,12 @@ TEST_F(BrewHistorySamplerTest, RestartResetsStepAndUsesTheNewMoveOnlyCallback)
   ASSERT_TRUE(waitFor(1));
   sampler->stopSampling();
   sampler->setCurrentStep(99);
+  sampler->prepareSampling();
   sampler->startSampling([this, marker = std::make_unique<int>(42)](auto... values) {
     EXPECT_EQ(42, *marker);
     capture(values...);
   });
+  sampler->setCurrentStep(0);
   ASSERT_TRUE(waitFor(2));
   sampler->stopSampling();
   EXPECT_THAT(samples, testing::ElementsAre(Sample{8'500, -200, -300, 0}, Sample{8'500, -200, -300, 0}));
@@ -171,10 +200,12 @@ TEST_F(BrewHistorySamplerTest, StopWaitsForAnInFlightCallbackToFinish)
   std::promise<void> release;
   auto released = release.get_future();
   sampler = std::make_unique<BrewHistorySampler>(core, 1h);
+  sampler->prepareSampling();
   sampler->startSampling([&](auto...) {
     entered.set_value();
     released.wait();
   });
+  sampler->setCurrentStep(0);
   // Release even if entry fails, so teardown can always join the sampling thread.
   const auto status = enteredFuture.wait_for(2s);
   if (status != std::future_status::ready) {

@@ -47,6 +47,7 @@ public:
   void addStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor);
   void removeStreamReactor(const BrewHistoryStreamReactor* reactor);
 
+  void prepareForBrew();
   void startBrew(DatabaseId brewId, BrewProfile profile);
   void setCurrentStep(size_t step);
   void stopBrew();

@@ -26,6 +26,7 @@ namespace openpressod
 {
 
 class BrewProfile;
+class BrewTimer;
 class EventsStreamReactor;
 
 namespace db::brew_history
@@ -42,6 +43,7 @@ public:
   AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
                        std::unique_ptr<BrewProfileManager> brewProfileManager,
                        std::unique_ptr<UserSettingsManager> userSettingsManager,
+                       std::shared_ptr<BrewTimer> m_brewTimer,
                        std::shared_ptr<BrewHistoryManager> brewHistoryManager,
                        std::shared_ptr<HistoryRepository> repository);
   AsyncEventDispatcher(const AsyncEventDispatcher&) = delete;
@@ -119,6 +121,7 @@ private:
   std::list<std::unique_ptr<EventsStreamReactor>> m_eventsSinks;
   ProceduresSerialExecutor m_executor;
   libopenpresso::callback_descriptor_t m_brewCallback;
+  std::shared_ptr<BrewTimer> m_brewTimer;
 };
 
 template <typename Cb>
