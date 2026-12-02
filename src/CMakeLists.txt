@@ -6,6 +6,8 @@ find_package(SqliteOrm REQUIRED)
 find_package(xxHash REQUIRED)
 find_package(openpresso_proto REQUIRED)
 find_package(libopenpresso REQUIRED)
+find_package(grpc_web_proxy CONFIG REQUIRED)
+find_package(Boost CONFIG REQUIRED COMPONENTS url)
 
 add_library(openpressod_objects OBJECT)
 target_link_libraries(openpressod_objects PUBLIC
@@ -17,6 +19,8 @@ target_link_libraries(openpressod_objects PUBLIC
     xxHash::xxhash
     openpresso_proto::openpresso_proto  
     libopenpresso::libopenpresso
+    grpcwebproxy::grpc_web_proxy
+    Boost::url
 )
 
 add_executable(openpressod)
