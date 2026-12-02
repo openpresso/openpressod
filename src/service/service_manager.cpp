@@ -7,10 +7,13 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 
+#include <grpcpp/channel.h>
 #include <grpcpp/security/server_credentials.h>
 #include <grpcpp/server_builder.h>
+#include <grpcpp/support/channel_arguments.h>
 #include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <spdlog/spdlog.h>
 
@@ -44,14 +47,28 @@ ServiceManager::~ServiceManager()
   }
 }
 
+std::shared_ptr<grpc::Channel> ServiceManager::inProcessChannel() const
+{
+  grpc::ChannelArguments arguments;
+  // The legacy transport can stall when a generic streaming stub calls a unary RPC.
+  arguments.SetInt("grpc.experimental.promise_based_inproc_transport", 1);
+  return m_server->InProcessChannel(arguments);
+}
+
 std::unique_ptr<grpc::Server> ServiceManager::buildServer(const OpenpressodConfig& config)
 {
   grpc::ServerBuilder builder;
 
-  builder.AddListeningPort("unix:" + config.socketPath().string(), grpc::InsecureServerCredentials());
+  if (config.socketEnable()) {
+    builder.AddListeningPort("unix:" + config.socketPath().string(), grpc::InsecureServerCredentials());
+  }
   if (config.tcpEnable()) {
     builder.AddListeningPort(config.tcpBindAddress(), grpc::InsecureServerCredentials());
   }
   builder.RegisterService(&m_impl);
-  return builder.BuildAndStart();
+  auto server = builder.BuildAndStart();
+  if (!server) {
+    throw std::runtime_error{"Failed to start the OpenPresso gRPC server"};
+  }
+  return server;
 }

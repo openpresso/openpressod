@@ -33,6 +33,8 @@ public:
   auto operator=(ServiceManager&&) = delete;
   ~ServiceManager();
 
+  std::shared_ptr<grpc::Channel> inProcessChannel() const;
+
 private:
   std::unique_ptr<grpc::Server> buildServer(const OpenpressodConfig& config);
 
