@@ -18,9 +18,14 @@
 # gpio_chip = "/dev/gpiochip0" # Optional
 
 [service]
+# socket_enable = true # Optional
 # socket_path = "/run/openpresso/openpresso.sock" # Optional
 # tcp_enable = false # Optional
 # tcp_bind_address = "0.0.0.0:5001" # Optional
+# http_enable = false # Optional
+# http_bind_address = "0.0.0.0:80" # Optional
+# ui_enable = false # Optional
+# ui_assets_folder = "/usr/share/openpresso-ui/web" # Optional
 
 [log]
 # console_log_pattern = "[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v" # Optional
