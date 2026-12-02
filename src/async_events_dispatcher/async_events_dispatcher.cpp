@@ -233,7 +233,10 @@ void AsyncEventDispatcher::doNotifyBrewStepChange(step_index_t step)
 void AsyncEventDispatcher::releaseEventsStreamReactor(const EventsStreamReactor* reactor)
 {
   m_executor.executeDiscardResult([this, reactor] {
-    m_eventsSinks.remove_if([reactor](auto&& val) { return val.get() == reactor; });
+    auto comparator = [reactor](const auto& sink) { return sink.get() == reactor; };
+    if (m_eventsSinks.remove_if(comparator) != 0) {
+      spdlog::debug("Events stream released");
+    }
   });
 }
 
