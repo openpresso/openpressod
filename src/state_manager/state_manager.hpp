@@ -10,7 +10,7 @@
 
 #include <libopenpresso/interfaces/brew_profiler.hpp>
 #include <libopenpresso/types.hpp>
-#include <openpresso_proto/openpresso.pb.h>
+#include <openpresso_proto/machine_state.pb.h>
 
 namespace libopenpresso::interfaces
 {
@@ -22,8 +22,6 @@ class WeightSensor;
 
 namespace openpressod
 {
-
-class BrewTimer;
 
 class StateManager {
   using core_ptr_t = std::shared_ptr<libopenpresso::interfaces::LibopenpressoCore>;
@@ -49,15 +47,13 @@ public:
   void setBrewTemperature(libopenpresso::millidegrees_t temperature);
   void setSteamTemperature(libopenpresso::millidegrees_t temperature);
 
-  std::shared_ptr<const BrewTimer> brewTimer() const noexcept;
-
   HeatingStatus heatingStatus() const noexcept;
 
   template <std::ranges::range Steps>
   void setBrewSteps(const Steps& steps)
   {
     if (m_brewProfiler->isActive()) {
-      throw std::runtime_error{"Cannot set brew steps sequence brewing"};
+      throw std::runtime_error{"Cannot set brew steps sequence while brewing"};
     }
     m_brewProfiler->setSteps({steps.begin(), steps.end()});
   }
@@ -84,7 +80,6 @@ public:
 private:
   bool m_power = false;
   bool m_steam = false;
-  std::shared_ptr<BrewTimer> m_brewTimer;
   brew_profiler_ptr_t m_brewProfiler;
   temperature_controller_ptr_t m_brewTemperatureController;
   temperature_controller_ptr_t m_steamController;
