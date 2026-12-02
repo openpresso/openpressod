@@ -56,6 +56,7 @@ class openpressod(ConanFile):
         self.requires("sqlite_orm/1.9.1")
         self.requires("xxhash/0.8.4")
         self.requires("restinio/0.7.9")
+        self.requires("grpc/1.69.0")
         self.requires("grpc_web_proxy/0.0.2")
         self.requires("boost/1.91.0")
             
