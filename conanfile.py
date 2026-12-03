@@ -26,7 +26,8 @@ class openpressod(ConanFile):
     }
     default_options = { 
         "with_clang_tools": False,
-        "build_docs": False
+        "build_docs": False,
+        "boost/*:without_cobalt": True
     }
 
     def set_version(self):
