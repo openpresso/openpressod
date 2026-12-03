@@ -27,5 +27,6 @@ LimitRTPRIO=99
 LimitRTTIME=infinity
 
 NoNewPrivileges=true
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ReadWritePaths=@OPENPRESSOD_DATA_DIR@

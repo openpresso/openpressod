@@ -36,9 +36,14 @@ public:
   std::chrono::steady_clock::duration brewHistorySamplingInterval() const;
 
   // [service]
+  bool socketEnable() const;
   std::filesystem::path socketPath() const;
   bool tcpEnable() const;
   std::string tcpBindAddress() const;
+  bool httpEnable() const;
+  std::string httpBindAddress() const;
+  bool uiEnable() const;
+  std::filesystem::path uiAssetsFolder() const;
 
   // [logs]
   std::string logMessagePattern() const;

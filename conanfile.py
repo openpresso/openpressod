@@ -26,7 +26,8 @@ class openpressod(ConanFile):
     }
     default_options = { 
         "with_clang_tools": False,
-        "build_docs": False
+        "build_docs": False,
+        "boost/*:without_cobalt": True
     }
 
     def set_version(self):
@@ -55,6 +56,10 @@ class openpressod(ConanFile):
         self.requires("cli11/[>=2.3.0]")
         self.requires("sqlite_orm/1.9.1")
         self.requires("xxhash/0.8.4")
+        self.requires("restinio/0.7.9")
+        self.requires("grpc/1.69.0")
+        self.requires("grpc_web_proxy/0.0.2")
+        self.requires("boost/1.91.0")
             
         self.requires("libopenpresso/0.0.0-11-g2e2665b", options = { "min_log_level": "trace" })
         self.requires("openpresso_proto/0.0.0-22-g2f925f1")

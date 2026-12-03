@@ -2,6 +2,7 @@
 #define DAEMON_HPP
 
 #include "buttons/buttons_callback_registrator.hpp"
+#include "http_server/http_server.hpp"
 #include "service/service_manager.hpp"
 
 #include <memory>
@@ -33,6 +34,7 @@ private:
 private:
   std::unique_ptr<ButtonsCallbackRegistrator> m_buttonsHandler;
   std::unique_ptr<ServiceManager> m_service;
+  std::unique_ptr<HttpServer> m_httpServer;
 };
 
 } // namespace openpressod

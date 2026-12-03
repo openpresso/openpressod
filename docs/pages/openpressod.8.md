@@ -16,7 +16,7 @@ openpressod [-h|--help] [-v|--version] [-c|--conf <path>]
 
 `openpressod` is the hardware control daemon for Openpresso-based espresso machines. It is the single authoritative service for direct control of machine hardware: boiler, pump, valves, flow meter, scales, pressure sensors, group temperature sensing, thermoblock-related components, water level sensing, and other supported peripherals attached to the controller.
 
-The primary intended client is a web UI backend process, but advanced users or integrators may also communicate with it directly through compatible gRPC clients. Another gRPC cleint to control the service is the command line tool `openpresso-ctl`. The service can handle multiple concurrent client connections.
+Clients include the OpenPresso browser UI and the `openpresso-ctl` command-line tool. The service can handle multiple concurrent client connections.
 
 ## Operation
 
@@ -58,11 +58,11 @@ The default persistent data directory is:
 @OPENPRESSOD_DATA_DIR@
 ```
 
-The socket path and data path may be overridden in the configuration file. A TCP listener may also be enabled in the configuration, with an explicitly configured bind interface and port.
+The configuration file can override the socket and data paths, enable native gRPC over TCP, configure the HTTP listener, and enable UI asset serving.
 
 ## Protocol
 
-`openpressod` exposes its control and monitoring interface over **gRPC**. The canonical Protocol Buffers definitions are maintained in the OpenPresso protocol repository:
+`openpressod` exposes its control and monitoring interface over native **gRPC** and optionally over **gRPC-Web**. The canonical Protocol Buffers definitions are maintained in the OpenPresso protocol repository:
 
 - https://github.com/openpresso/openpresso-proto
 
@@ -101,9 +101,7 @@ After isntllation config example will be created under `@OPENPRESSOD_CONFIG_DIR@
 
 ## Security
 
-By default, the safest deployment model is to expose only the Unix domain socket to a trusted local backend and keep TCP disabled unless there is a clear operational need. Since the daemon itself provides no authentication or transport security, any enabled TCP listener must be considered trusted only to the extent that the surrounding network and host controls are trusted.
-
-If TCP is enabled, access control should be enforced externally, for example through interface binding, firewall policy, container or namespace isolation, VPN boundaries, or a separate authenticated gateway. This is especially important because the service controls physical hardware.
+Enabling HTTP with the default bind address exposes unauthenticated machine-control RPCs on all IPv4 interfaces. In case of untrusted network restrict access through interface binding, firewall policy, network isolation, or a separate authenticated gateway.
 
 ## Watchdog and safety
 

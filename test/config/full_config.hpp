@@ -17,9 +17,14 @@ pid_state_monitoring_enabled = true
 brew_history_sampling_interval = 00:00:00.025
 
 [service]
+socket_enable = false
 socket_path = "/tmp/custom.sock"
 tcp_enable = true
 tcp_bind_address = "127.0.0.1:80"
+http_enable = true
+http_bind_address = "127.0.0.1:8080"
+ui_enable = true
+ui_assets_folder = "/custom/web"
 
 [log]
 console_log_pattern = "[%l] %v"

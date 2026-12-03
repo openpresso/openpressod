@@ -8,6 +8,7 @@
 #include "database/brew_history/async_repository.hpp"
 #include "database/brew_history/repository.hpp"
 #include "database/brew_profiles/async_repository.hpp"
+#include "http_server/http_server.hpp"
 #include "leds/leds_handler.hpp"
 #include "service/brew_history_stream_reactor.hpp"
 #include "service/service_manager.hpp"
@@ -62,6 +63,9 @@ Daemon::Daemon(const std::string& configPath)
   m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, core, config);
   m_service = std::make_unique<ServiceManager>(
     dispatcher, brewHistoryManager, core, std::move(brewTimer), profilesRepository, historyRepository, config);
+  if (config.httpEnable()) {
+    m_httpServer = std::make_unique<HttpServer>(config, m_service->inProcessChannel());
+  }
 }
 
 std::unique_ptr<BrewProfileManager> Daemon::setupBrewProfileManager(const OpenpressodConfig& config)

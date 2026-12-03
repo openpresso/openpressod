@@ -90,6 +90,11 @@ libopenpresso::pin_number_t OpenpressodConfig::mainsZeroCrossPin() const
   return toml::find<libopenpresso::pin_number_t>(m_config, "global", "mains_zc_pin");
 }
 
+bool OpenpressodConfig::socketEnable() const
+{
+  return toml::find_or(m_config, "service", "socket_enable", DEFAULT_SERVICE_SOCKET_ENABLE);
+}
+
 std::filesystem::path OpenpressodConfig::socketPath() const
 {
   return toml::find_or(m_config, "service", "socket_path", OPENPRESSOD_SOCKET_PATH);
@@ -103,6 +108,26 @@ bool OpenpressodConfig::tcpEnable() const
 std::string openpressod::OpenpressodConfig::tcpBindAddress() const
 {
   return toml::find_or(m_config, "service", "tcp_bind_address", DEFAULT_SERVICE_TCP_BIND_ADDRESS);
+}
+
+bool OpenpressodConfig::httpEnable() const
+{
+  return toml::find_or(m_config, "service", "http_enable", DEFAULT_SERVICE_HTTP_ENABLE);
+}
+
+std::string OpenpressodConfig::httpBindAddress() const
+{
+  return toml::find_or(m_config, "service", "http_bind_address", DEFAULT_SERVICE_HTTP_BIND_ADDRESS);
+}
+
+bool OpenpressodConfig::uiEnable() const
+{
+  return toml::find_or(m_config, "service", "ui_enable", DEFAULT_SERVICE_UI_ENABLE);
+}
+
+std::filesystem::path OpenpressodConfig::uiAssetsFolder() const
+{
+  return toml::find_or(m_config, "service", "ui_assets_folder", DEFAULT_SERVICE_UI_ASSETS_FOLDER);
 }
 
 libopenpresso::pin_number_t OpenpressodConfig::valveOutputPin() const

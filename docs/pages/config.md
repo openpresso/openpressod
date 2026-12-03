@@ -60,11 +60,18 @@ Communication interface parameters.
 
 | Key | Type | Required | Default | Description |
 |-----|------|----------|---------|-------------|
+| `socket_enable` | Boolean | No | `true` | Enables native gRPC over the Unix domain socket. |
 | `socket_path` | String | No | `@OPENPRESSOD_SOCKET_PATH@` | Unix domain socket path for the gRPC server. |
 | `tcp_enable` | Boolean | No | `false` | Enables the gRPC server TCP listener. See the security note below. |
 | `tcp_bind_address` | String | No | `0.0.0.0:5001` | TCP bind address in `address:port` form. Only used when `tcp_enable = true`. |
+| `http_enable` | Boolean | No | `false` | Enables the HTTP listener for gRPC-Web. |
+| `http_bind_address` | String | No | `0.0.0.0:80` | HTTP bind endpoint in `IPv4:port` form. |
+| `ui_enable` | Boolean | No | `false` | Serves the browser UI when HTTP is enabled. |
+| `ui_assets_folder` | String | No | `/usr/share/openpresso-ui/web` | Directory containing the built UI, including `index.html`. |
 
-> **Security:** The daemon provides no built-in authentication or transport encryption. When TCP is enabled, restrict access through firewall rules, interface binding, or network isolation. See [Usage — Security considerations](@ref usage) for details.
+When HTTP and UI serving are enabled, `ui_assets_folder` must point to an existing directory at startup.
+
+> **Security:** Enabling HTTP with the default bind address exposes machine-control RPCs on all IPv4 interfaces. HTTP and native gRPC over TCP provide no built-in authentication or transport encryption. Restrict access through interface binding, firewall rules, or network isolation. See [Usage — Security considerations](@ref usage) for details.
 
 ---
 

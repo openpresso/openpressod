@@ -104,18 +104,14 @@ unix://@OPENPRESSOD_SOCKET_PATH@
 
 If TCP is enabled in the configuration, connect to the configured address and port (default `0.0.0.0:5001`). The daemon handles multiple concurrent client connections.
 
+## Browser access
+
+Set `http_enable = true` under `[service]` to serve gRPC-Web. The default HTTP bind address is `0.0.0.0:80`. To serve the OpenPresso UI from the same address, place the built UI files in `ui_assets_folder` and set `ui_enable = true` under `[service]`. Open the daemon's HTTP address in a browser.
+
 ---
 
 ## Security considerations
 
-By default the daemon exposes only the Unix domain socket, accessible to processes running as the `openpressod` user or group. This is the recommended deployment model.
-
-If TCP is enabled (`tcp_enable = true` in `@OPENPRESSOD_CONFIG_NAME@`), be aware that:
-
-- The daemon provides **no built-in authentication, authorization, or transport encryption**.
-- Any enabled TCP listener must be considered trusted only to the extent that the surrounding network and host controls are trusted.
-- Access control must be enforced externally through interface binding, firewall rules, container or namespace isolation, VPN boundaries, or a separate authenticated gateway.
-
-This is especially important because the service controls physical hardware.
+Enabling HTTP with the default bind address exposes machine-control RPCs on all IPv4 interfaces. The daemon provides **no built-in authentication, authorization, or transport encryption** for HTTP or native gRPC over TCP. In case of untrusted network restrict network access through interface binding, firewall rules, or a separate authenticated gateway.
 
 See [Configuration](@ref config) for the relevant `[service]` keys.
