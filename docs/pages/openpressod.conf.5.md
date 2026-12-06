@@ -75,6 +75,9 @@ The four data-file paths accept bare filenames and nested relative paths. Relati
 
 Communication interface parameters.
 
+`socket_enable`
+: Boolean, optional. Enables native gRPC over the Unix domain socket. Default: `true`.
+
 `socket_path`
 : String, optional. Unix domain socket path for the gRPC server. Default: `/run/openpresso/openpresso.sock`.
 
@@ -83,6 +86,22 @@ Communication interface parameters.
 
 `tcp_bind_address`
 : String, optional. TCP bind address in `address:port` form. Default: `0.0.0.0:5001`.
+
+`http_enable`
+: Boolean, optional. Enables the HTTP listener for gRPC-Web. Default: `false`.
+
+`http_bind_address`
+: String, optional. HTTP bind endpoint in `IPv4:port` form. Default: `0.0.0.0:80`.
+
+`ui_enable`
+: Boolean, optional. Serves the browser UI when HTTP is enabled. Default: `false`.
+
+`ui_assets_folder`
+: String, optional. Directory containing the built UI, including `index.html`. Default: `/usr/share/openpresso-ui/web`.
+
+When HTTP and UI serving are enabled, `ui_assets_folder` must point to an existing directory at startup.
+
+Enabling HTTP with the default bind address exposes unauthenticated machine-control RPCs on all IPv4 interfaces. Use interface binding, a firewall, or network isolation to restrict access.
 
 ## `[log]`
 

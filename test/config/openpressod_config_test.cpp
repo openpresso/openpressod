@@ -36,9 +36,14 @@ TEST(OpenpressodConfig, DefaultValues)
   EXPECT_EQ(100ms, config.brewHistorySamplingInterval());
 
   // [service] defaults
+  EXPECT_TRUE(config.socketEnable());
   EXPECT_EQ("/run/openpresso/openpresso.sock", config.socketPath());
   EXPECT_FALSE(config.tcpEnable());
   EXPECT_EQ("0.0.0.0:5001", config.tcpBindAddress());
+  EXPECT_FALSE(config.httpEnable());
+  EXPECT_EQ("0.0.0.0:80", config.httpBindAddress());
+  EXPECT_FALSE(config.uiEnable());
+  EXPECT_EQ("/usr/share/openpresso-ui/web", config.uiAssetsFolder());
 
   // [log] defaults
   EXPECT_EQ("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v", config.logMessagePattern());
@@ -275,9 +280,14 @@ TEST(OpenpressodConfig, FullConfig)
   EXPECT_EQ(25ms, config.brewHistorySamplingInterval());
 
   // [service]
+  EXPECT_FALSE(config.socketEnable());
   EXPECT_EQ("/tmp/custom.sock", config.socketPath());
   EXPECT_TRUE(config.tcpEnable());
   EXPECT_EQ("127.0.0.1:80", config.tcpBindAddress());
+  EXPECT_TRUE(config.httpEnable());
+  EXPECT_EQ("127.0.0.1:8080", config.httpBindAddress());
+  EXPECT_TRUE(config.uiEnable());
+  EXPECT_EQ("/custom/web", config.uiAssetsFolder());
 
   // [log]
   EXPECT_EQ("[%l] %v", config.logMessagePattern());
