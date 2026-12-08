@@ -9,11 +9,13 @@
 #include "state_manager/user_settings_manager.hpp"
 #include "utils/lambda_overload.hpp"
 
+#include <future>
 #include <memory>
 #include <utility>
 #include <variant>
 
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/events.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
 #include <spdlog/spdlog.h>
 
@@ -111,14 +113,19 @@ void AsyncEventDispatcher::addEventsStreamReactor(std::unique_ptr<EventsStreamRe
 
 void AsyncEventDispatcher::doSetPowerState(bool state)
 {
+  std::future<void> historySave;
   if (!state && m_stateManager->getBrewState()) {
-    m_brewHistoryManager->stopBrew();
+    historySave = m_brewHistoryManager->stopBrew();
   }
   m_stateManager->setPowerState(state);
   PowerState stateChange;
   stateChange.set_value(state);
   for (auto&& sink : m_eventsSinks) {
     sink->notifyChanged(stateChange);
+  }
+  if (historySave.valid()) {
+    historySave.get();
+    notifyBrewHistoryChanged();
   }
 }
 
@@ -136,7 +143,7 @@ void AsyncEventDispatcher::doStartBrew()
   m_brewHistoryManager->startBrew(brewId, m_brewProfileManager->getProfile());
 
   BrewState stateChange;
-  stateChange.set_isactive(true);
+  stateChange.set_status(BrewStatus_Brewing);
   stateChange.set_brewid(brewId);
 
   for (auto&& sink : m_eventsSinks) {
@@ -146,20 +153,41 @@ void AsyncEventDispatcher::doStartBrew()
 
 void AsyncEventDispatcher::doStopBrew()
 {
-  m_brewHistoryManager->stopBrew();
+  auto historySave = m_brewHistoryManager->stopBrew();
+  if (m_stateManager->getBrewState()) {
+    m_stateManager->stopBrew();
 
-  if (!m_stateManager->getBrewState()) {
-    return;
+    BrewState state;
+    state.set_status(BrewStatus_DISABLED);
+    state.set_brewid(m_brewId.value());
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(state);
+    }
   }
-  m_stateManager->stopBrew();
+  historySave.get();
+  notifyBrewHistoryChanged();
+}
 
-  BrewState state;
-  state.set_isactive(false);
-  state.set_brewid(m_brewId.value());
+void AsyncEventDispatcher::notifyPersistentProfilesChanged()
+{
+  m_executor.executeDiscardResult([this] {
+    Event event;
+    event.mutable_persistentprofileschanged();
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(event);
+    }
+  });
+}
 
-  for (auto&& sink : m_eventsSinks) {
-    sink->notifyChanged(state);
-  }
+void AsyncEventDispatcher::notifyBrewHistoryChanged()
+{
+  m_executor.executeDiscardResult([this] {
+    Event event;
+    event.mutable_brewhistorychanged();
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(event);
+    }
+  });
 }
 
 void AsyncEventDispatcher::notifyHeatingStatusChange(HeatingStatus status)
@@ -191,7 +219,7 @@ void AsyncEventDispatcher::sendInitialState(const std::unique_ptr<EventsStreamRe
 
   {
     BrewState state;
-    state.set_isactive(m_stateManager->getBrewState());
+    state.set_status(m_stateManager->getBrewState() ? BrewStatus_Brewing : BrewStatus_DISABLED);
     if (m_brewId.has_value()) {
       state.set_brewid(m_brewId.value());
     }

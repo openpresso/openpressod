@@ -3,6 +3,7 @@
 #include "brew_history/brew_history_data.hpp"
 #include "database/brew_profile_fingerprint.hpp"
 #include "database/database_id.hpp"
+#include "database/pagination.hpp"
 #include "database/steps_schema.hpp"
 #include "schema.hpp"
 #include "service/protobuf_helpers.hpp"
@@ -11,13 +12,18 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <google/protobuf/util/time_util.h>
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
+#include <openpresso_proto/sort_direction.pb.h>
 #include <sqlite_orm/sqlite_orm.h>
 
 using namespace openpressod::db::brew_history;
@@ -55,6 +61,8 @@ void BrewHistoryRepository::completeEntry(DatabaseId id, const CompletedBrewHist
     std::chrono::duration_cast<std::chrono::milliseconds>(entry.brewStartTime.time_since_epoch()).count();
   row.samplingInterval =
     std::chrono::duration_cast<std::chrono::milliseconds>(entry.samplingInterval).count();
+  row.sampleCount = static_cast<int64_t>(entry.samples.size());
+  row.finalWeight = entry.samples.empty() ? 0 : entry.samples.back().weight;
   m_storage.update(row);
   saveSamples(id, entry);
 
@@ -75,18 +83,21 @@ openpressod::CompletedBrewHistoryEntry BrewHistoryRepository::get(DatabaseId id)
   return result;
 }
 
-void BrewHistoryRepository::erase(DatabaseId id)
+void BrewHistoryRepository::erase(const PersistentIdList& ids)
 {
   using namespace sqlite_orm;
 
   auto transaction = m_storage.immediate_transaction_guard();
-  const auto row = m_storage.get<BrewHistoryEntryRow>(id);
-  if (!row.profileId.has_value()) {
-    throw std::system_error{orm_error_code::not_found};
-  }
-  m_storage.remove<BrewHistoryEntryRow>(id); // ON DELETE CASCADE removes samples.
-  if (m_storage.count<BrewHistoryEntryRow>(where(c(&BrewHistoryEntryRow::profileId) == row.profileId)) == 0) {
-    m_storage.remove<HistoricalProfileRow>(*row.profileId); // ON DELETE CASCADE removes steps.
+  const std::set<DatabaseId> uniqueIds(ids.id().begin(), ids.id().end());
+  for (const auto brewId : uniqueIds) {
+    const auto row = m_storage.get<BrewHistoryEntryRow>(brewId);
+    if (!row.profileId.has_value()) {
+      throw std::system_error{orm_error_code::not_found};
+    }
+    m_storage.remove<BrewHistoryEntryRow>(brewId); // ON DELETE CASCADE removes samples.
+    if (m_storage.count<BrewHistoryEntryRow>(where(c(&BrewHistoryEntryRow::profileId) == row.profileId)) == 0) {
+      m_storage.remove<HistoricalProfileRow>(*row.profileId); // ON DELETE CASCADE removes steps.
+    }
   }
   transaction.commit();
 }
@@ -109,10 +120,31 @@ void BrewHistoryRepository::discardIncomplete(DatabaseId id)
 
 openpressod::BrewHistorySearchResult BrewHistoryRepository::find(const FindBrewHistory& query)
 {
+  const auto field = query.sortfield();
+  if (!BrewHistorySortField_IsValid(field)) {
+    throw std::invalid_argument{"Unknown brew history sort field"};
+  }
+  if (!SortDirection_IsValid(query.sortdirection())) {
+    throw std::invalid_argument{"Unknown sort direction"};
+  }
+
+  auto transaction = m_storage.deferred_transaction_guard();
+  BrewHistorySearchResult result;
+  const auto rows = selectSearchRows(query, *result.mutable_nextpagecursor());
+
+  for (const auto& row : rows) {
+    toSearchEntry(row, *result.add_entries());
+  }
+
+  transaction.commit();
+  return result;
+}
+
+auto BrewHistoryRepository::searchFilters(const FindBrewHistory& query)
+{
   using namespace sqlite_orm;
   using google::protobuf::util::TimeUtil;
 
-  const int64_t limit = query.limit() == 0 ? -1LL : static_cast<int64_t>(query.limit());
   const std::optional<int64_t> minDate =
     query.has_mindate() ? std::optional{TimeUtil::TimestampToMilliseconds(query.mindate())} : std::nullopt;
   const std::optional<int64_t> maxDate =
@@ -121,37 +153,101 @@ openpressod::BrewHistorySearchResult BrewHistoryRepository::find(const FindBrewH
   const std::optional<uint64_t> fingerprint =
     query.has_exactprofile() ? std::optional{getFingerprint(query.exactprofile())} : std::nullopt;
 
-  auto transaction = m_storage.deferred_transaction_guard();
-  const auto rows = m_storage.get_all<BrewHistoryEntryRow>(
-    where(c(&BrewHistoryEntryRow::startTime) >= ifnull<int64_t>(minDate, &BrewHistoryEntryRow::startTime) &&
-          c(&BrewHistoryEntryRow::startTime) <= ifnull<int64_t>(maxDate, &BrewHistoryEntryRow::startTime) &&
-          in(&BrewHistoryEntryRow::profileId,
-             select(&HistoricalProfileRow::id,
-                    where(like(&HistoricalProfileRow::name, pattern) &&
-                          c(&HistoricalProfileRow::fingerprint) ==
-                            ifnull<uint64_t>(fingerprint, &HistoricalProfileRow::fingerprint))))),
-    order_by(&BrewHistoryEntryRow::id),
-    sqlite_orm::limit(limit, sqlite_orm::offset(query.offset())));
+  return c(&BrewHistoryEntryRow::startTime) >= ifnull<int64_t>(minDate, &BrewHistoryEntryRow::startTime) &&
+         c(&BrewHistoryEntryRow::startTime) <= ifnull<int64_t>(maxDate, &BrewHistoryEntryRow::startTime) &&
+         like(&HistoricalProfileRow::name, pattern) &&
+         c(&HistoricalProfileRow::fingerprint) ==
+           ifnull<uint64_t>(fingerprint, &HistoricalProfileRow::fingerprint);
+}
 
-  BrewHistorySearchResult result;
-  for (const auto& row : rows) {
-    auto entry = loadEntry(row);
-    auto* resultEntry = result.add_entries();
-    resultEntry->set_id(row.id);
-    protobuf_helpers::toProtoTimestamp(entry.brewStartTime, *resultEntry->mutable_startpoint());
-    protobuf_helpers::toProtoDuration(entry.samplingInterval, *resultEntry->mutable_samplinginterval());
-    *resultEntry->mutable_profile() = std::move(entry.profile);
-    for (const auto& sample : entry.samples) {
-      auto* data = resultEntry->add_samples();
-      data->set_pressure(sample.pressure);
-      data->set_weight(sample.weight);
-      data->set_flowrate(sample.flowRate);
-      data->set_stepindex(static_cast<uint32_t>(sample.step));
+std::vector<BrewHistoryRepository::HistorySummary> BrewHistoryRepository::selectSearchRows(
+  const FindBrewHistory& query, std::string& nextCursor)
+{
+  switch (query.sortfield()) {
+  case BrewHistorySortField_Date:
+    return selectSearchRowsBy(query, &BrewHistoryEntryRow::startTime, &HistorySummary::startTime, nextCursor);
+  case BrewHistorySortField_Duration:
+    return selectSearchRowsBy(query, brewDuration(), &HistorySummary::duration, nextCursor);
+  case BrewHistorySortField_Weight:
+    return selectSearchRowsBy(query, &BrewHistoryEntryRow::finalWeight, &HistorySummary::finalWeight, nextCursor);
+  case BrewHistorySortField_ProfileName:
+    return selectSearchRowsBy(query, &HistoricalProfileRow::name, &HistorySummary::profileName, nextCursor);
+  default:
+    return selectSearchRowsBy(query, &BrewHistoryEntryRow::id, &HistorySummary::id, nextCursor);
+  }
+}
+
+template <typename Column, typename Key>
+std::vector<BrewHistoryRepository::HistorySummary> BrewHistoryRepository::selectSearchRowsBy(
+  const FindBrewHistory& query, const Column& column, Key HistorySummary::* key, std::string& nextCursor)
+{
+  const auto filters = searchFilters(query);
+  const bool ascending = query.sortdirection() != SortDirection_Descending;
+  constexpr bool nameSort = std::is_same_v<Key, std::string>;
+  const auto order = pageOrder<nameSort>(column, &BrewHistoryEntryRow::id, ascending);
+  const auto rowLimit = pageSize(query.limit());
+  const auto maxRows = rowLimit + 1;
+  std::vector<HistorySummary> rows;
+  if (query.cursor().empty()) {
+    rows = selectSearchSummaries(filters, order, maxRows);
+  }
+  else {
+    const auto cursor = decodeCursor<Key>(query.cursor());
+    if (ascending) {
+      const auto after =
+        cursorCondition<SortDirection_Ascending, nameSort>(column, &BrewHistoryEntryRow::id, cursor);
+      rows = selectSearchSummaries(filters && after, order, maxRows);
+    }
+    else {
+      const auto after =
+        cursorCondition<SortDirection_Descending, nameSort>(column, &BrewHistoryEntryRow::id, cursor);
+      rows = selectSearchSummaries(filters && after, order, maxRows);
     }
   }
 
-  transaction.commit();
-  return result;
+  if (rows.size() > rowLimit) {
+    rows.pop_back();
+    const auto& last = rows.back();
+    nextCursor = encodeCursor(PaginationCursor{
+      .id = static_cast<int64_t>(last.id),
+      .key = std::invoke(key, last),
+    });
+  }
+  return rows;
+}
+
+template <typename Filters, typename Order>
+std::vector<BrewHistoryRepository::HistorySummary> BrewHistoryRepository::selectSearchSummaries(
+  const Filters& filters, const Order& order, uint64_t maxRows)
+{
+  using namespace sqlite_orm;
+  const auto summary = struct_<HistorySummary>(&BrewHistoryEntryRow::id,
+                                               &BrewHistoryEntryRow::startTime,
+                                               &BrewHistoryEntryRow::samplingInterval,
+                                               &HistoricalProfileRow::name,
+                                               &BrewHistoryEntryRow::sampleCount,
+                                               brewDuration(),
+                                               &BrewHistoryEntryRow::finalWeight);
+  return m_storage.select(summary,
+                          from<BrewHistoryEntryRow>(),
+                          inner_join<HistoricalProfileRow>(on(c(&BrewHistoryEntryRow::profileId) ==
+                                                              &HistoricalProfileRow::id)),
+                          where(filters),
+                          order,
+                          limit(maxRows));
+}
+
+void BrewHistoryRepository::toSearchEntry(const HistorySummary& row, BrewHistoryEntry& entry)
+{
+  using google::protobuf::util::TimeUtil;
+
+  entry.set_id(row.id);
+  *entry.mutable_startpoint() = TimeUtil::MillisecondsToTimestamp(row.startTime);
+  protobuf_helpers::toProtoDuration(std::chrono::milliseconds{row.samplingInterval},
+                                    *entry.mutable_samplinginterval());
+  entry.set_profilename(row.profileName);
+  entry.set_samples(static_cast<uint32_t>(row.sampleCount));
+  entry.set_weight(row.finalWeight);
 }
 
 openpressod::DatabaseId BrewHistoryRepository::saveProfile(const BrewProfile& profile)

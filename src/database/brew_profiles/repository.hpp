@@ -6,8 +6,10 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 namespace openpressod::db::brew_profiles
 {
@@ -24,12 +26,19 @@ public:
   DatabaseId create(const BrewProfile& profile);
   void update(DatabaseId id, const BrewProfile& profile);
   PersistentBrewProfile get(DatabaseId id);
-  // Throws when the ID is missing.
-  void erase(DatabaseId id);
+  // Rolls back the deletion when any requested ID is missing.
+  void erase(const PersistentIdList& ids);
   PersistentBrewProfile find(const BrewProfile& profile);
   BrewProfilesSearchResult find(const FindBrewProfiles& query);
 
 private:
+  static auto searchFilters(const FindBrewProfiles& query);
+  std::vector<ProfileRow> selectSearchRows(const FindBrewProfiles& query, std::string& nextCursor);
+  template <typename Key>
+  std::vector<ProfileRow> selectSearchRowsBy(const FindBrewProfiles& query,
+                                             Key ProfileRow::* column,
+                                             std::string& nextCursor);
+
   static ProfileRow makeProfileRow(DatabaseId id, const BrewProfile& profile);
   static uint64_t nowSeconds();
   void saveSteps(DatabaseId id, const BrewProfile& profile);

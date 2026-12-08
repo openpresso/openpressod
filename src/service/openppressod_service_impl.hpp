@@ -75,9 +75,9 @@ public:
                                                         const UpdatePersistentProfile* request,
                                                         google::protobuf::Empty* response) override;
 
-  grpc::ServerUnaryReactor* deletePersistentBrewProfile(grpc::CallbackServerContext* context,
-                                                        const PersistentId* request,
-                                                        google::protobuf::Empty* response) override;
+  grpc::ServerUnaryReactor* deletePersistentBrewProfiles(grpc::CallbackServerContext* context,
+                                                         const PersistentIdList* request,
+                                                         google::protobuf::Empty* response) override;
 
   grpc::ServerUnaryReactor* findPersistentBrewProfiles(grpc::CallbackServerContext* context,
                                                        const FindBrewProfiles* request,
@@ -87,9 +87,9 @@ public:
                                             const FindBrewHistory* request,
                                             BrewHistorySearchResult* response) override;
 
-  grpc::ServerUnaryReactor* removeBrewHistoryEntry(grpc::CallbackServerContext* context,
-                                                   const PersistentId* request,
-                                                   google::protobuf::Empty* response) override;
+  grpc::ServerUnaryReactor* removeBrewHistoryEntries(grpc::CallbackServerContext* context,
+                                                     const PersistentIdList* request,
+                                                     google::protobuf::Empty* response) override;
 
   grpc::ServerUnaryReactor* setPowerState(grpc::CallbackServerContext* context,
                                           const PowerState* request,
@@ -100,7 +100,7 @@ public:
                                           PowerState* response) override;
 
   grpc::ServerUnaryReactor* startBrew(grpc::CallbackServerContext* context,
-                                      const google::protobuf::Empty* request,
+                                      const BrewStart* request,
                                       google::protobuf::Empty* response) override;
 
   grpc::ServerUnaryReactor* stopBrew(grpc::CallbackServerContext* context,

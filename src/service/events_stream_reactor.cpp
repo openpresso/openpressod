@@ -41,52 +41,57 @@ void EventsStreamReactor::OnDone()
   m_owner->releaseEventsStreamReactor(this);
 }
 
-void EventsStreamReactor::notifyChanged(const PowerState& powerState)
+void EventsStreamReactor::notifyChanged(PowerState powerState)
 {
   Event event;
-  event.mutable_powerstate()->CopyFrom(powerState);
+  *event.mutable_powerstate() = std::move(powerState);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const BrewState& brewState)
+void EventsStreamReactor::notifyChanged(BrewState brewState)
 {
   Event event;
-  event.mutable_brewstate()->CopyFrom(brewState);
+  *event.mutable_brewstate() = std::move(brewState);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const SteamModeState& steamModeState)
+void EventsStreamReactor::notifyChanged(SteamModeState steamModeState)
 {
   Event event;
-  event.mutable_steammodestate()->CopyFrom(steamModeState);
+  *event.mutable_steammodestate() = std::move(steamModeState);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const ActiveBrewProfile& brewProfile)
+void EventsStreamReactor::notifyChanged(ActiveBrewProfile brewProfile)
 {
   Event event;
-  event.mutable_brewprofile()->CopyFrom(brewProfile);
+  *event.mutable_brewprofile() = std::move(brewProfile);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const UserSettings& userSettings)
+void EventsStreamReactor::notifyChanged(UserSettings userSettings)
 {
   Event event;
-  event.mutable_usersettings()->CopyFrom(userSettings);
+  *event.mutable_usersettings() = std::move(userSettings);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const BrewProgress& brewProgress)
+void EventsStreamReactor::notifyChanged(BrewProgress brewProgress)
 {
   Event event;
-  event.mutable_brewprogress()->CopyFrom(brewProgress);
+  *event.mutable_brewprogress() = std::move(brewProgress);
   pushEvent(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(const HeaterState& heaterState)
+void EventsStreamReactor::notifyChanged(HeaterState heaterState)
 {
   Event event;
-  event.mutable_heaterstate()->CopyFrom(heaterState);
+  *event.mutable_heaterstate() = std::move(heaterState);
+  pushEvent(std::move(event));
+}
+
+void EventsStreamReactor::notifyChanged(Event event)
+{
   pushEvent(std::move(event));
 }
 

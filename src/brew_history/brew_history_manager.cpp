@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <future>
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -60,10 +61,10 @@ void BrewHistoryManager::setCurrentStep(size_t step)
   m_sampler.setCurrentStep(step);
 }
 
-void BrewHistoryManager::stopBrew()
+std::future<void> BrewHistoryManager::stopBrew()
 {
   m_sampler.stopSampling();
-  m_executor.executeDiscardResult(&BrewHistoryManager::doStopBrew, this);
+  return m_executor.executeWithFuture(&BrewHistoryManager::doStopBrew, this);
 }
 
 void BrewHistoryManager::doAddStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor)

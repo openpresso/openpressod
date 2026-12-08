@@ -458,7 +458,7 @@ TEST_F(BrewHistoryManagerTest, RepeatedStopAndIdleStopDoNotCreateOrModifyHistory
   const auto result = history->find({}).get();
   ASSERT_EQ(1, result.entries_size());
   EXPECT_EQ(id, result.entries(0).id());
-  EXPECT_EQ(1, result.entries(0).samples_size());
+  EXPECT_EQ(1U, result.entries(0).samples());
 }
 
 TEST_F(BrewHistoryManagerTest, BrewWithoutSubscribersIsPersistedAndSurvivesRepositoryReopening)

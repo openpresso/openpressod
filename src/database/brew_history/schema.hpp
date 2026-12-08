@@ -19,6 +19,8 @@ struct BrewHistoryEntryRow {
   DatabaseId id = 0;
   int64_t startTime = 0;        // Milliseconds since the Unix epoch.
   int64_t samplingInterval = 0; // Milliseconds.
+  int64_t sampleCount = 0;
+  int32_t finalWeight = 0;
   std::optional<DatabaseId> profileId;
 };
 
@@ -49,6 +51,8 @@ inline auto makeBrewHistoryEntryTable()
     make_column("id", &BrewHistoryEntryRow::id, primary_key().autoincrement()),
     make_column("start", &BrewHistoryEntryRow::startTime),
     make_column("sampling_interval", &BrewHistoryEntryRow::samplingInterval),
+    make_column("sample_count", &BrewHistoryEntryRow::sampleCount),
+    make_column("final_weight", &BrewHistoryEntryRow::finalWeight),
     make_column("profile", &BrewHistoryEntryRow::profileId),
 
     foreign_key(&BrewHistoryEntryRow::profileId).references(&HistoricalProfileRow::id).on_delete.restrict_());
@@ -89,22 +93,31 @@ inline auto makeHistoricalProfilesTable()
                                    is_not_null(&HistoricalProfileRow::stopValue)))));
 }
 
+inline auto brewDuration()
+{
+  using namespace sqlite_orm;
+  return cast<int64_t>(c(&BrewHistoryEntryRow::sampleCount) * &BrewHistoryEntryRow::samplingInterval);
+}
+
 inline auto makeStorage(std::string filename)
 {
   using namespace sqlite_orm;
 
   // sqlite_orm synchronizes schema objects in reverse declaration order.
   // Create parent tables before child tables, and tables before their indexes.
-  return make_storage(std::move(filename),
-                      make_index("ix_brew_history_entries_start", &BrewHistoryEntryRow::startTime),
-                      make_index("ix_brew_history_entries_profile", &BrewHistoryEntryRow::profileId),
-                      make_index("ix_historical_profiles_name_like",
-                                 indexed_column(&HistoricalProfileRow::name).collate("NOCASE")),
-                      make_index("ix_historical_profiles_fingerprint", &HistoricalProfileRow::fingerprint),
-                      makeBrewHistoryEntrySampleTable(),
-                      makeBrewHistoryEntryTable(),
-                      makeStepsTable<HistoricalProfileRow>(),
-                      makeHistoricalProfilesTable());
+  return make_storage(
+    std::move(filename),
+    make_index<BrewHistoryEntryRow>("ix_brew_history_entries_duration", brewDuration()),
+    make_index("ix_brew_history_entries_final_weight", &BrewHistoryEntryRow::finalWeight),
+    make_index("ix_brew_history_entries_start", &BrewHistoryEntryRow::startTime),
+    make_index("ix_brew_history_entries_profile", &BrewHistoryEntryRow::profileId),
+    make_index("ix_historical_profiles_name_like",
+               indexed_column(&HistoricalProfileRow::name).collate("NOCASE")),
+    make_index("ix_historical_profiles_fingerprint", &HistoricalProfileRow::fingerprint),
+    makeBrewHistoryEntrySampleTable(),
+    makeBrewHistoryEntryTable(),
+    makeStepsTable<HistoricalProfileRow>(),
+    makeHistoricalProfilesTable());
 }
 
 using Storage = decltype(makeStorage({}));

@@ -100,6 +100,8 @@ public:
 
   void addEventsStreamReactor(std::unique_ptr<EventsStreamReactor> reactor);
   void releaseEventsStreamReactor(const EventsStreamReactor* reactor);
+  void notifyPersistentProfilesChanged();
+  void notifyBrewHistoryChanged();
 
 private:
   void doSetPowerState(bool state);
@@ -185,7 +187,7 @@ inline void AsyncEventDispatcher::getBrewState(Cb&& callback)
   m_executor.executeWithCallback(
     [this] {
       BrewState state;
-      state.set_isactive(m_stateManager->getBrewState());
+      state.set_status(m_stateManager->getBrewState() ? BrewStatus_Brewing : BrewStatus_DISABLED);
       if (m_brewId.has_value()) {
         state.set_brewid(m_brewId.value());
       }

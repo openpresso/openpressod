@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <future>
 #include <list>
 #include <memory>
 #include <optional>
@@ -50,7 +51,7 @@ public:
   void prepareForBrew();
   void startBrew(DatabaseId brewId, BrewProfile profile);
   void setCurrentStep(size_t step);
-  void stopBrew();
+  std::future<void> stopBrew();
 
 private:
   void doAddStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor);

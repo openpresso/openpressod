@@ -33,13 +33,14 @@ public:
   void OnCancel() override;
   void OnDone() override;
 
-  void notifyChanged(const PowerState& powerState);
-  void notifyChanged(const BrewState& brewState);
-  void notifyChanged(const SteamModeState& steamModeState);
-  void notifyChanged(const ActiveBrewProfile& brewProfile);
-  void notifyChanged(const UserSettings& userSettings);
-  void notifyChanged(const BrewProgress& brewProgress);
-  void notifyChanged(const HeaterState& heaterState);
+  void notifyChanged(PowerState powerState);
+  void notifyChanged(BrewState brewState);
+  void notifyChanged(SteamModeState steamModeState);
+  void notifyChanged(ActiveBrewProfile brewProfile);
+  void notifyChanged(UserSettings userSettings);
+  void notifyChanged(BrewProgress brewProgress);
+  void notifyChanged(HeaterState heaterState);
+  void notifyChanged(Event event);
 
 private:
   void pushEvent(Event&& event);

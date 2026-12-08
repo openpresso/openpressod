@@ -7,6 +7,7 @@
 #include "database/brew_history/async_repository.hpp"
 #include "database/brew_profile_fingerprint.hpp"
 #include "database/brew_profiles/async_repository.hpp"
+#include "database/brew_profiles/schema.hpp"
 #include "database/database_id.hpp"
 #include "leds/leds_handler.hpp"
 #include "libopenpresso_core_mock.hpp"
@@ -23,9 +24,12 @@
 #include "temperature_sensor_mock.hpp"
 #include "weight_sensor_mock.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <sqlite3.h>
@@ -225,10 +229,15 @@ protected:
 
   grpc::Status deleteProfile(DatabaseId id)
   {
-    PersistentId request;
-    request.set_id(id);
+    return deleteProfiles({id});
+  }
+
+  grpc::Status deleteProfiles(std::initializer_list<DatabaseId> ids)
+  {
+    PersistentIdList request;
+    request.mutable_id()->Add(ids.begin(), ids.end());
     Empty response;
-    return rpc(&OpenpressoDaemon::Stub::deletePersistentBrewProfile, request, response);
+    return rpc(&OpenpressoDaemon::Stub::deletePersistentBrewProfiles, request, response);
   }
 
   BrewProfilesSearchResult findProfiles(const FindBrewProfiles& query = {})
@@ -256,10 +265,15 @@ protected:
 
   grpc::Status removeEntry(DatabaseId id)
   {
-    PersistentId request;
-    request.set_id(id);
+    return removeEntries({id});
+  }
+
+  grpc::Status removeEntries(std::initializer_list<DatabaseId> ids)
+  {
+    PersistentIdList request;
+    request.mutable_id()->Add(ids.begin(), ids.end());
     Empty response;
-    return rpc(&OpenpressoDaemon::Stub::removeBrewHistoryEntry, request, response);
+    return rpc(&OpenpressoDaemon::Stub::removeBrewHistoryEntries, request, response);
   }
 
   std::pair<grpc::Status, std::vector<BrewHistoryStream>> readEntry(DatabaseId id)
@@ -293,6 +307,22 @@ protected:
     return response;
   }
 
+  BrewState getBrewState()
+  {
+    BrewState response;
+    const auto status = rpc(&OpenpressoDaemon::Stub::getBrewState, Empty{}, response);
+    EXPECT_TRUE(status.ok()) << status.error_message();
+    return response;
+  }
+
+  grpc::Status setPower(bool enabled)
+  {
+    PowerState request;
+    request.set_value(enabled);
+    Empty response;
+    return rpc(&OpenpressoDaemon::Stub::setPowerState, request, response);
+  }
+
   std::shared_ptr<NiceMock<MockLibopenpressoCore>> core =
     std::make_shared<NiceMock<MockLibopenpressoCore>>();
   std::shared_ptr<NiceMock<MockBrewProfiler>> profiler = std::make_shared<NiceMock<MockBrewProfiler>>();
@@ -322,10 +352,10 @@ TEST_F(DatabaseRpcTest, PoweringOffBeforeStepZeroRecordsNoSamples)
   power.set_value(true);
   Empty empty;
   ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::setPowerState, power, empty).ok());
-  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::startBrew, Empty{}, empty).ok());
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::startBrew, BrewStart{}, empty).ok());
   BrewState brew;
   ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::getBrewState, Empty{}, brew).ok());
-  ASSERT_TRUE(brew.isactive());
+  ASSERT_EQ(BrewStatus_Brewing, brew.status());
   ASSERT_TRUE(brew.has_brewid());
 
   EXPECT_CALL(*profiler, deactivate()).WillOnce([this, active] {
@@ -342,6 +372,45 @@ TEST_F(DatabaseRpcTest, PoweringOffBeforeStepZeroRecordsNoSamples)
   ASSERT_EQ(2U, messages.size());
   EXPECT_TRUE(messages.front().has_brewhistorystart());
   EXPECT_TRUE(messages.back().has_brewhistorystop());
+}
+
+TEST_F(DatabaseRpcTest, FlushFlagUsesRegularBrewAndPublishesHistory)
+{
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 5s);
+  auto events = stub->events(&context, Empty{});
+  Event event;
+  for (int initialEvent = 0; initialEvent < 6; ++initialEvent) {
+    ASSERT_TRUE(events->Read(&event));
+  }
+
+  auto active = std::make_shared<bool>(false);
+  ON_CALL(*profiler, isActive()).WillByDefault([active] { return *active; });
+  EXPECT_CALL(*profiler, activate()).WillOnce([active] { *active = true; });
+  EXPECT_CALL(*profiler, deactivate()).WillOnce([active] { *active = false; }).WillOnce(testing::DoDefault());
+  ASSERT_TRUE(setPower(true).ok());
+
+  BrewStart request;
+  request.set_flushmode(true);
+  Empty response;
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::startBrew, request, response).ok());
+  const auto brew = getBrewState();
+  ASSERT_EQ(BrewStatus_Brewing, brew.status());
+  ASSERT_TRUE(brew.has_brewid());
+
+  profilerCallback(MockBrewProfiler::stopped_flag_t{});
+  std::vector<BrewStatus> statuses;
+  while (events->Read(&event) && !event.has_brewhistorychanged()) {
+    if (event.has_brewstate()) {
+      statuses.push_back(event.brewstate().status());
+    }
+  }
+  ASSERT_TRUE(event.has_brewhistorychanged());
+  EXPECT_EQ((std::vector{BrewStatus_Brewing, BrewStatus_DISABLED}), statuses);
+  EXPECT_EQ((std::vector<DatabaseId>{brew.brewid()}), ids(findHistory()));
+  ASSERT_TRUE(setPower(false).ok());
+  context.TryCancel();
+  events->Finish();
 }
 
 TEST_F(DatabaseRpcTest, ProfileCrudPreservesCompleteDataMetadataAnd64BitIds)
@@ -408,12 +477,13 @@ TEST_F(DatabaseRpcTest, ProfileSearchForwardsFiltersPaginationAndCompleteResults
   query.mutable_minmodified()->set_seconds(200);
   query.mutable_maxmodified()->set_seconds(600);
   EXPECT_EQ((std::vector<DatabaseId>{first, third}), ids(findProfiles(query)));
-  query.set_offset(1);
   query.set_limit(1);
+  query.set_cursor(findProfiles(query).nextpagecursor());
   const auto page = findProfiles(query);
   ASSERT_EQ(1, page.profiles_size());
   EXPECT_EQ(getProfile(third).SerializeAsString(), page.profiles(0).SerializeAsString());
-  query.set_offset(0);
+  EXPECT_TRUE(page.nextpagecursor().empty());
+  query.clear_cursor();
   query.set_limit(0);
   query.mutable_mincreated()->set_seconds(200);
   EXPECT_EQ((std::vector<DatabaseId>{third}), ids(findProfiles(query)));
@@ -428,9 +498,60 @@ TEST_F(DatabaseRpcTest, ProfileSearchForwardsFiltersPaginationAndCompleteResults
   query.Clear();
   query.set_namepattern("Missing");
   EXPECT_EQ(0, findProfiles(query).profiles_size());
-  query.Clear();
-  query.set_offset(3);
-  EXPECT_EQ(0, findProfiles(query).profiles_size());
+}
+
+TEST_F(DatabaseRpcTest, ProfileSortCursorsHandleTiesAndDeletedAnchors)
+{
+  const auto first = createProfile(makeProfile("Zulu"));
+  const auto second = createProfile(makeProfile(R"(b: "2"\shot)"));
+  const auto third = createProfile(makeProfile(R"(B: "2"\shot)"));
+  auto storage = db::brew_profiles::makeStorage(profilesPath);
+  const auto setDates = [&storage](DatabaseId profileId, uint64_t created, uint64_t modified) {
+    auto row = storage.get<db::brew_profiles::ProfileRow>(profileId);
+    row.created = created;
+    row.modified = modified;
+    storage.update(row);
+  };
+  setDates(first, 30, 20);
+  setDates(second, 10, 10);
+  setDates(third, 10, 30);
+
+  const std::array sorts{
+    std::pair{BrewProfileSortField_UNSPECIFIED, std::vector{first, second, third}},
+    std::pair{BrewProfileSortField_DateCreated, std::vector{second, third, first}},
+    std::pair{BrewProfileSortField_DateModified, std::vector{second, first, third}},
+    std::pair{BrewProfileSortField_ProfileName, std::vector{second, third, first}},
+  };
+  for (const auto& [field, ascending] : sorts) {
+    for (const auto direction : {SortDirection_Ascending, SortDirection_Descending}) {
+      auto expected = ascending;
+      if (direction == SortDirection_Descending) {
+        std::ranges::reverse(expected);
+      }
+      FindBrewProfiles query;
+      query.set_sortfield(field);
+      query.set_sortdirection(direction);
+      query.set_limit(1);
+      for (const auto id : expected) {
+        const auto page = findProfiles(query);
+        EXPECT_EQ(std::vector{id}, ids(page));
+        EXPECT_EQ(id == expected.back(), page.nextpagecursor().empty());
+        query.set_cursor(page.nextpagecursor());
+      }
+    }
+  }
+
+  FindBrewProfiles query;
+  query.set_sortfield(BrewProfileSortField_ProfileName);
+  query.set_limit(1);
+  const auto page = findProfiles(query);
+  ASSERT_EQ(std::vector{second}, ids(page));
+  ASSERT_FALSE(page.nextpagecursor().empty());
+  ASSERT_TRUE(deleteProfile(second).ok());
+  query.set_cursor(page.nextpagecursor());
+  EXPECT_EQ(std::vector{third}, ids(findProfiles(query)));
+  query.set_sortdirection(SortDirection_Ascending);
+  EXPECT_EQ(std::vector{third}, ids(findProfiles(query)));
 }
 
 TEST_F(DatabaseRpcTest, DuplicateNamesAndProfilesReturnAlreadyExistsAndPreserveData)
@@ -502,7 +623,7 @@ TEST_F(DatabaseRpcTest, CheckAndTriggerFailuresReturnInternalAndRollBackWrites)
   EXPECT_TRUE(updateProfile(id, makeProfile("Replacement")).ok());
 }
 
-TEST_F(DatabaseRpcTest, HistorySearchReturnsCompleteEntriesAnd64BitIds)
+TEST_F(DatabaseRpcTest, HistorySearchReturnsSummariesAnd64BitIds)
 {
   EXPECT_EQ(0, findHistory().entries_size());
   sql(historyPath, "INSERT INTO sqlite_sequence(name, seq) VALUES ('brew_history_entries', 4294967295)");
@@ -514,18 +635,11 @@ TEST_F(DatabaseRpcTest, HistorySearchReturnsCompleteEntriesAnd64BitIds)
   ASSERT_EQ(1, result.entries_size());
   const auto& stored = result.entries(0);
   EXPECT_EQ(id, stored.id());
-  EXPECT_EQ(profile.SerializeAsString(), stored.profile().SerializeAsString());
+  EXPECT_EQ(profile.name(), stored.profilename());
   EXPECT_EQ(100'123, TimeUtil::TimestampToMilliseconds(stored.startpoint()));
   EXPECT_EQ(10, TimeUtil::DurationToMilliseconds(stored.samplinginterval()));
-  ASSERT_EQ(2, stored.samples_size());
-  for (int i = 0; i < stored.samples_size(); ++i) {
-    const auto& expected = entry.samples.at(static_cast<size_t>(i));
-    const auto& actual = stored.samples(i);
-    EXPECT_EQ(expected.pressure, actual.pressure());
-    EXPECT_EQ(expected.weight, actual.weight());
-    EXPECT_EQ(expected.flowRate, actual.flowrate());
-    EXPECT_EQ(expected.step, actual.stepindex());
-  }
+  EXPECT_EQ(2U, stored.samples());
+  EXPECT_EQ(entry.samples.back().weight, stored.weight());
   EXPECT_TRUE(removeEntry(id).ok());
   EXPECT_EQ(0, findHistory().entries_size());
   EXPECT_EQ(grpc::StatusCode::NOT_FOUND, removeEntry(id).error_code());
@@ -543,10 +657,11 @@ TEST_F(DatabaseRpcTest, HistorySearchForwardsDateProfileAndPaginationFilters)
   *query.mutable_mindate() = TimeUtil::MillisecondsToTimestamp(100'000);
   *query.mutable_maxdate() = TimeUtil::MillisecondsToTimestamp(300'000);
   EXPECT_EQ((std::vector<DatabaseId>{first, third}), ids(findHistory(query)));
-  query.set_offset(1);
   query.set_limit(1);
+  query.set_cursor(findHistory(query).nextpagecursor());
   EXPECT_EQ((std::vector<DatabaseId>{third}), ids(findHistory(query)));
-  query.set_offset(0);
+  EXPECT_TRUE(findHistory(query).nextpagecursor().empty());
+  query.clear_cursor();
   query.set_limit(0);
   *query.mutable_exactprofile() = profile;
   EXPECT_EQ((std::vector<DatabaseId>{first, third}), ids(findHistory(query)));
@@ -557,9 +672,59 @@ TEST_F(DatabaseRpcTest, HistorySearchForwardsDateProfileAndPaginationFilters)
   query.Clear();
   *query.mutable_exactprofile() = makeProfile("Missing");
   EXPECT_EQ(0, findHistory(query).entries_size());
-  query.Clear();
-  query.set_offset(3);
-  EXPECT_EQ(0, findHistory(query).entries_size());
+}
+
+TEST_F(DatabaseRpcTest, HistorySortCursorsUseSummaryValuesAndHandleDeletedAnchors)
+{
+  const auto first = createEntry(makeEntry(200s, makeProfile("Zulu")));
+  auto empty = makeEntry(100s, makeProfile("alpha"));
+  empty.samples.clear();
+  const auto second = createEntry(empty);
+  auto negative = makeEntry(100s, makeProfile("Alpha"));
+  negative.samplingInterval = 15ms;
+  negative.samples.back().weight = -17;
+  const auto third = createEntry(negative);
+
+  const auto summaries = findHistory();
+  ASSERT_EQ(3, summaries.entries_size());
+  EXPECT_EQ(0U, summaries.entries(1).samples());
+  EXPECT_EQ(0, summaries.entries(1).weight());
+
+  const std::array sorts{
+    std::pair{BrewHistorySortField_UNSPECIFIED, std::vector{first, second, third}},
+    std::pair{BrewHistorySortField_Date, std::vector{second, third, first}},
+    std::pair{BrewHistorySortField_Duration, std::vector{second, first, third}},
+    std::pair{BrewHistorySortField_Weight, std::vector{third, second, first}},
+    std::pair{BrewHistorySortField_ProfileName, std::vector{second, third, first}},
+  };
+  for (const auto& [field, ascending] : sorts) {
+    for (const auto direction : {SortDirection_Ascending, SortDirection_Descending}) {
+      auto expected = ascending;
+      if (direction == SortDirection_Descending) {
+        std::ranges::reverse(expected);
+      }
+      FindBrewHistory query;
+      query.set_sortfield(field);
+      query.set_sortdirection(direction);
+      query.set_limit(1);
+      for (const auto id : expected) {
+        const auto page = findHistory(query);
+        EXPECT_EQ(std::vector{id}, ids(page));
+        EXPECT_EQ(id == expected.back(), page.nextpagecursor().empty());
+        query.set_cursor(page.nextpagecursor());
+      }
+    }
+  }
+
+  FindBrewHistory query;
+  query.set_sortfield(BrewHistorySortField_Date);
+  query.set_limit(1);
+  const auto page = findHistory(query);
+  ASSERT_EQ(std::vector{second}, ids(page));
+  ASSERT_FALSE(page.nextpagecursor().empty());
+  ASSERT_TRUE(removeEntry(second).ok());
+  query.set_cursor(page.nextpagecursor());
+  EXPECT_EQ(std::vector{third}, ids(findHistory(query)));
 }
 
 TEST_F(DatabaseRpcTest, RemovingCompletedEntriesPreservesSharedHistoryAndIncompleteReservations)
@@ -575,12 +740,64 @@ TEST_F(DatabaseRpcTest, RemovingCompletedEntriesPreservesSharedHistoryAndIncompl
   const auto remaining = findHistory();
   ASSERT_EQ(1, remaining.entries_size());
   EXPECT_EQ(second, remaining.entries(0).id());
-  EXPECT_EQ(profile.SerializeAsString(), remaining.entries(0).profile().SerializeAsString());
+  EXPECT_EQ(profile.name(), remaining.entries(0).profilename());
   EXPECT_TRUE(removeEntry(second).ok());
   EXPECT_EQ(0, findHistory().entries_size());
   // Removing an incomplete reservation must not prevent its later completion.
   history->completeEntry(incomplete, makeEntry(300s, profile)).get();
   EXPECT_EQ((std::vector<DatabaseId>{incomplete}), ids(findHistory()));
+}
+
+TEST_F(DatabaseRpcTest, BulkDeletesRollBackAndPublishOneEventPerCommittedBatch)
+{
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 5s);
+  auto events = stub->events(&context, Empty{});
+  Event event;
+  for (int initialEvent = 0; initialEvent < 6; ++initialEvent) {
+    ASSERT_TRUE(events->Read(&event));
+  }
+
+  const auto first = createProfile(makeProfile("First"));
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_persistentprofileschanged());
+  EXPECT_EQ("First", getProfile(first).profile().name());
+  const auto second = createProfile(makeProfile("Second"));
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_persistentprofileschanged());
+  ASSERT_TRUE(updateProfile(second, makeProfile("Updated")).ok());
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_persistentprofileschanged());
+  EXPECT_EQ("Updated", getProfile(second).profile().name());
+
+  EXPECT_EQ(grpc::StatusCode::NOT_FOUND, deleteProfiles({first, second + 1}).error_code());
+  EXPECT_EQ((std::vector{first, second}), ids(findProfiles()));
+  ASSERT_TRUE(deleteProfiles({}).ok());
+  const auto firstEntry = createEntry(makeEntry(100s));
+  const auto secondEntry = createEntry(makeEntry(200s));
+  const auto incomplete = history->createEmptyEntry().get();
+  EXPECT_EQ(grpc::StatusCode::NOT_FOUND, removeEntries({firstEntry, incomplete}).error_code());
+  EXPECT_EQ((std::vector{firstEntry, secondEntry}), ids(findHistory()));
+  ASSERT_TRUE(removeEntries({}).ok());
+
+  ASSERT_TRUE(removeEntries({firstEntry, firstEntry, secondEntry}).ok());
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_brewhistorychanged());
+  EXPECT_TRUE(findHistory().entries().empty());
+  ASSERT_TRUE(deleteProfiles({first, second, second}).ok());
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_persistentprofileschanged());
+  EXPECT_TRUE(findProfiles().profiles().empty());
+
+  UserSettings settings;
+  settings.set_steamtemperature(140'000);
+  Empty empty;
+  ASSERT_TRUE(rpc(&OpenpressoDaemon::Stub::setUserSettings, settings, empty).ok());
+  ASSERT_TRUE(events->Read(&event));
+  EXPECT_TRUE(event.has_usersettings());
+  EXPECT_EQ(140'000, event.usersettings().steamtemperature());
+  context.TryCancel();
+  events->Finish();
 }
 
 TEST_F(DatabaseRpcTest, DatabaseFailuresReturnInternalForReadsSearchesAndDeletes)
