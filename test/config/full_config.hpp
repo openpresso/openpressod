@@ -13,8 +13,8 @@ brew_profile_path = "/custom/profile.json"
 i2c_bus = "/dev/i2c-1"
 gpio_chip = "/dev/gpiochip4"
 user_settings_path = "/custom/user_settings.json"
-pid_state_monitoring_enabled = true
-brew_history_sampling_interval = 00:00:00.025
+pid_source = "Brew"
+metrics_sampling_interval = 00:00:00.025
 
 [service]
 socket_enable = false

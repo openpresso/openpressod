@@ -3,6 +3,7 @@ target_sources(openpressod_objects PRIVATE
     service_manager.cpp
     openppressod_service_impl.hpp
     openppressod_service_impl.cpp
+    streaming_reactor.hpp
     metrics_stream_reactor.hpp
     metrics_stream_reactor.cpp
     protobuf_helpers.hpp

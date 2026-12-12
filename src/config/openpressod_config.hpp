@@ -18,6 +18,13 @@ using namespace std::chrono_literals;
 namespace openpressod
 {
 
+enum class PidSource : uint8_t {
+  None,
+  Brew,
+  SteamPreheat,
+  SteamActive,
+};
+
 class OpenpressodConfig {
 public:
   static OpenpressodConfig fromFile(const std::filesystem::path& configPath = OPENPRESSOD_CONFIG_PATH);
@@ -32,8 +39,8 @@ public:
   libopenpresso::unix_dev_addr_t i2cBus() const;
   libopenpresso::unix_dev_addr_t gpioChip() const;
   libopenpresso::pin_number_t mainsZeroCrossPin() const;
-  bool pidStateMonitoringEnabled() const;
-  std::chrono::steady_clock::duration brewHistorySamplingInterval() const;
+  PidSource pidSource() const;
+  std::chrono::steady_clock::duration metricsSamplingInterval() const;
 
   // [service]
   bool socketEnable() const;

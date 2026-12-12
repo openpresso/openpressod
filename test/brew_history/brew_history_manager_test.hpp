@@ -7,14 +7,17 @@
 #include "database/brew_history/async_repository.hpp"
 #include "database/database_id.hpp"
 #include "libopenpresso_core_mock.hpp"
+#include "metrics/metrics_sampler.hpp"
 #include "pressure_sensor_mock.hpp"
 #include "service/openppressod_service_impl.hpp"
+#include "temperature_sensor_mock.hpp"
 #include "weight_sensor_mock.hpp"
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <limits>
 #include <memory>
 #include <sqlite3.h>
@@ -96,6 +99,8 @@ protected:
     }
     path = (directory / "history.sqlite").string();
     history = std::make_shared<db::brew_history::AsyncBrewHistoryRepository>(path);
+    ON_CALL(*core, getTemperatureSensor(libopenpresso_config_labels::TEMPERATURE_SENSOR_LABEL))
+      .WillByDefault(Return(std::make_shared<NiceMock<MockTemperatureSensor>>()));
     ON_CALL(*core, getPressureSensor(libopenpresso_config_labels::PRESSURE_SENSOR_LABEL))
       .WillByDefault(Return(pressure));
     ON_CALL(*core, getWeightSensor(libopenpresso_config_labels::WEIGHT_SENSOR_LABEL)).WillByDefault(Return(weight));
@@ -106,11 +111,10 @@ protected:
 
   void startServer(const std::string& interval = "00:00:00.020")
   {
-    const auto config =
-      OpenpressodConfig::fromString("[global]\nbrew_history_sampling_interval = " + interval);
-    manager = std::make_shared<BrewHistoryManager>(core, history, config);
-    service =
-      std::make_unique<OpenpressodServiceImpl>(nullptr, manager, nullptr, nullptr, nullptr, history);
+    const auto config = OpenpressodConfig::fromString("[global]\nmetrics_sampling_interval = " + interval);
+    sampler = std::make_shared<MetricsSampler>(core, config);
+    manager = std::make_shared<BrewHistoryManager>(sampler, history);
+    service = std::make_unique<OpenpressodServiceImpl>(nullptr, manager, sampler, nullptr, history);
     grpc::ServerBuilder builder;
     builder.RegisterService(service.get());
     server = builder.BuildAndStart();
@@ -120,8 +124,17 @@ protected:
 
   DatabaseId startBrew(const BrewProfile& profile)
   {
+    // Arrange for the first tick to see step zero even with an hour-long interval.
+    auto sampled = std::make_shared<std::promise<void>>();
+    EXPECT_CALL(*pressure, getPressure())
+      .WillOnce([sampled] {
+        sampled->set_value();
+        return 8'500U;
+      })
+      .WillRepeatedly(Return(8'500U));
+    sampler->setCurrentStep(0);
     const auto id = manager->startBrew(profile);
-    manager->setCurrentStep(0);
+    EXPECT_EQ(std::future_status::ready, sampled->get_future().wait_for(2s));
     return id;
   }
 
@@ -136,6 +149,7 @@ protected:
     server.reset();
     service.reset();
     manager.reset();
+    sampler.reset();
   }
 
   void TearDown() override
@@ -191,6 +205,7 @@ protected:
     std::make_shared<NiceMock<MockPressureSensor>>();
   std::shared_ptr<NiceMock<MockWeightSensor>> weight = std::make_shared<NiceMock<MockWeightSensor>>();
   std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> history;
+  std::shared_ptr<MetricsSampler> sampler;
   std::shared_ptr<BrewHistoryManager> manager;
   std::unique_ptr<OpenpressodServiceImpl> service;
   std::unique_ptr<grpc::Server> server;

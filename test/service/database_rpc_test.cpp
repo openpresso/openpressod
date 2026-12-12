@@ -25,6 +25,7 @@ TEST_F(DatabaseRpcTest, StepZeroDuringPowerOffRecordsSamples)
     .WillOnce([this, active] {
       // A profiler worker can reach step 0 while deactivation is joining it.
       profilerCallback(MockBrewProfiler::step_index_t{0});
+      waitForStepZeroSample();
       profilerCallback(MockBrewProfiler::stopped_flag_t{});
       *active = false;
     })
@@ -159,6 +160,7 @@ TEST_F(DatabaseRpcTest, JoinsProfilerThroughStoppedCallbackBeforeStartingAnother
       dispatcher->startBrew(); // This command is queued before the worker delivers its final
                                // callbacks.
       profilerCallback(MockBrewProfiler::step_index_t{0});
+      waitForStepZeroSample();
       profilerCallback(MockBrewProfiler::stopped_flag_t{});
       profilerActive = false;
     });

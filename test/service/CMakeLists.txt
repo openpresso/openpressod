@@ -1,4 +1,5 @@
-add_executable(service_test database_rpc_test.cpp database_rpc_test.hpp)
+add_executable(service_test database_rpc_test.cpp database_rpc_test.hpp
+    streaming_reactor_test.cpp streaming_reactor_test.hpp)
 target_link_libraries(service_test PRIVATE openpressod_objects libopenpresso_mock GTest::gtest_main)
 openpressod_targets_compile_warnings(service_test)
 gtest_add_tests(TARGET service_test)

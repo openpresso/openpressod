@@ -25,7 +25,7 @@ namespace openpressod
 {
 
 class BrewProfile;
-class BrewTimer;
+class MetricsSampler;
 class EventsStreamReactor;
 
 class AsyncEventDispatcher : public ButtonsEventSink {
@@ -37,7 +37,7 @@ public:
   AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
                        std::unique_ptr<BrewProfileManager> brewProfileManager,
                        std::unique_ptr<UserSettingsManager> userSettingsManager,
-                       std::shared_ptr<BrewTimer> brewTimer,
+                       std::shared_ptr<MetricsSampler> sampler,
                        std::shared_ptr<BrewHistoryManager> brewHistoryManager);
   AsyncEventDispatcher(const AsyncEventDispatcher&) = delete;
   AsyncEventDispatcher(AsyncEventDispatcher&&) = delete;
@@ -118,7 +118,7 @@ private:
   std::shared_ptr<BrewHistoryManager> m_brewHistoryManager;
   std::optional<DatabaseId> m_brewId;
   std::list<std::unique_ptr<EventsStreamReactor>> m_eventsSinks;
-  std::shared_ptr<BrewTimer> m_brewTimer;
+  std::shared_ptr<MetricsSampler> m_sampler;
   ProceduresSerialExecutor m_executor;
 };
 

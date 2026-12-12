@@ -1,13 +1,14 @@
 #include "async_events_dispatcher.hpp"
 
 #include "brew_history/brew_history_manager.hpp"
+#include "metrics/metrics_sampler.hpp"
 #include "service/events_stream_reactor.hpp"
 #include "state_manager/brew_profile_manager.hpp"
-#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
 #include "utils/lambda_overload.hpp"
 
+#include <cstdint>
 #include <future>
 #include <memory>
 #include <optional>
@@ -24,13 +25,13 @@ using namespace openpressod;
 AsyncEventDispatcher::AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
                                            std::unique_ptr<BrewProfileManager> brewProfileManager,
                                            std::unique_ptr<UserSettingsManager> userSettingsManager,
-                                           std::shared_ptr<BrewTimer> brewTimer,
+                                           std::shared_ptr<MetricsSampler> sampler,
                                            std::shared_ptr<BrewHistoryManager> brewHistoryManager)
 : m_stateManager{std::move(stateManager)}
 , m_brewProfileManager{std::move(brewProfileManager)}
 , m_userSettings{std::move(userSettingsManager)}
 , m_brewHistoryManager{std::move(brewHistoryManager)}
-, m_brewTimer{std::move(brewTimer)}
+, m_sampler{std::move(sampler)}
 {
   m_stateManager->registerBrewProfilerCallback([this](auto cbData) { brewCallback(cbData); });
   m_stateManager->setHeatingStatusChangeCallback([this](auto status) {
@@ -280,14 +281,11 @@ void AsyncEventDispatcher::brewCallback(std::variant<step_index_t, stopped_flag_
 {
   auto visitor = overload{
     [this](step_index_t step) {
-      m_brewHistoryManager->setCurrentStep(step);
-      if (step == 0) {
-        m_brewTimer->start();
-      }
+      m_sampler->setCurrentStep(static_cast<int64_t>(step));
       m_executor.executeDiscardResult(&AsyncEventDispatcher::doNotifyBrewStepChange, this, step);
     },
     [this](stopped_flag_t) {
-      m_brewTimer->stop();
+      m_sampler->setCurrentStep(MetricsSampler::NO_BREW_STEP);
       m_executor.executeDiscardResult(&AsyncEventDispatcher::profilerStopCallback, this);
     },
   };

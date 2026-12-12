@@ -15,11 +15,11 @@
 #include "libopenpresso_core_mock.hpp"
 #include "logical_input_mock.hpp"
 #include "logical_output_mock.hpp"
+#include "metrics/metrics_sampler.hpp"
 #include "pressure_controller_mock.hpp"
 #include "pressure_sensor_mock.hpp"
 #include "service/openppressod_service_impl.hpp"
 #include "state_manager/brew_profile_manager.hpp"
-#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/status_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -120,6 +121,7 @@ protected:
     historyPath = (directory / "history.sqlite").string();
     profiles = std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(profilesPath);
     history = std::make_shared<db::brew_history::AsyncBrewHistoryRepository>(historyPath);
+    const auto core = std::make_shared<NiceMock<MockLibopenpressoCore>>();
     auto steamInput = std::make_shared<NiceMock<MockLogicalInput>>();
     auto steamController = std::make_shared<NiceMock<MockTemperatureController>>();
     auto weight = std::make_shared<NiceMock<MockWeightSensor>>();
@@ -165,19 +167,30 @@ protected:
     auto settings = std::make_unique<UserSettingsManager>(config);
     settings->loadDefaultSettings();
     settings->applySettings(*state);
-    historyManager = std::make_shared<BrewHistoryManager>(core, history, config);
-    dispatcher = std::make_shared<AsyncEventDispatcher>(std::move(state),
-                                                        std::move(profileManager),
-                                                        std::move(settings),
-                                                        std::make_shared<BrewTimer>(),
-                                                        historyManager);
-    service = std::make_unique<OpenpressodServiceImpl>(
-      dispatcher, historyManager, core, std::make_shared<BrewTimer>(), profiles, history);
+    sampler = std::make_shared<MetricsSampler>(core, config);
+    historyManager = std::make_shared<BrewHistoryManager>(sampler, history);
+    dispatcher = std::make_shared<AsyncEventDispatcher>(
+      std::move(state), std::move(profileManager), std::move(settings), sampler, historyManager);
+    service =
+      std::make_unique<OpenpressodServiceImpl>(dispatcher, historyManager, sampler, profiles, history);
     grpc::ServerBuilder builder;
     builder.RegisterService(service.get());
     server = builder.BuildAndStart();
     ASSERT_NE(server, nullptr);
     stub = OpenpressoDaemon::NewStub(server->InProcessChannel(grpc::ChannelArguments{}));
+  }
+
+  void waitForStepZeroSample()
+  {
+    std::promise<void> sampled;
+    const auto id = sampler->addConsumer([&sampled, sent = false](const MetricsSample& sample) mutable {
+      if (!sent && sample.step == 0) {
+        sent = true;
+        sampled.set_value();
+      }
+    });
+    EXPECT_EQ(std::future_status::ready, sampled.get_future().wait_for(2s));
+    sampler->removeConsumer(id);
   }
 
   void TearDown() override
@@ -191,6 +204,7 @@ protected:
     service.reset();
     dispatcher.reset();
     historyManager.reset();
+    sampler.reset();
     profiles.reset();
     history.reset();
     std::error_code error;
@@ -371,8 +385,6 @@ protected:
     return rpc(&OpenpressoDaemon::Stub::setPowerState, request, response);
   }
 
-  std::shared_ptr<NiceMock<MockLibopenpressoCore>> core =
-    std::make_shared<NiceMock<MockLibopenpressoCore>>();
   std::shared_ptr<NiceMock<MockBrewProfiler>> profiler = std::make_shared<NiceMock<MockBrewProfiler>>();
   std::shared_ptr<NiceMock<MockPressureController>> pump =
     std::make_shared<NiceMock<MockPressureController>>();
@@ -381,6 +393,7 @@ protected:
   MockBrewProfiler::callback_t profilerCallback;
   std::shared_ptr<NiceMock<MockTemperatureController>> brewController =
     std::make_shared<NiceMock<MockTemperatureController>>();
+  std::shared_ptr<MetricsSampler> sampler;
   std::shared_ptr<BrewHistoryManager> historyManager;
   std::shared_ptr<AsyncEventDispatcher> dispatcher;
   std::filesystem::path directory;

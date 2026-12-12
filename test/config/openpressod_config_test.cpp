@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <pwd.h>
 #include <string>
 #include <unistd.h>
@@ -32,8 +33,8 @@ TEST(OpenpressodConfig, DefaultValues)
   EXPECT_EQ(EXPECTED_DAEMON_DIR / "profiles.db", config.profilesDatabasePath());
   EXPECT_EQ("/dev/i2c-0", config.i2cBus());
   EXPECT_EQ("/dev/gpiochip0", config.gpioChip());
-  EXPECT_FALSE(config.pidStateMonitoringEnabled());
-  EXPECT_EQ(100ms, config.brewHistorySamplingInterval());
+  EXPECT_EQ(openpressod::PidSource::None, config.pidSource());
+  EXPECT_EQ(100ms, config.metricsSamplingInterval());
 
   // [service] defaults
   EXPECT_TRUE(config.socketEnable());
@@ -276,8 +277,8 @@ TEST(OpenpressodConfig, FullConfig)
   EXPECT_EQ("/custom/profiles.db", config.profilesDatabasePath());
   EXPECT_EQ("/dev/i2c-1", config.i2cBus());
   EXPECT_EQ("/dev/gpiochip4", config.gpioChip());
-  EXPECT_TRUE(config.pidStateMonitoringEnabled());
-  EXPECT_EQ(25ms, config.brewHistorySamplingInterval());
+  EXPECT_EQ(openpressod::PidSource::Brew, config.pidSource());
+  EXPECT_EQ(25ms, config.metricsSamplingInterval());
 
   // [service]
   EXPECT_FALSE(config.socketEnable());
@@ -400,4 +401,16 @@ ready_hysteresis_period = -00:00:01
 )")
                  .heaterReadyHysteresisPeriod(),
                std::exception);
+}
+
+TEST(OpenpressodConfig, MetricsSettings)
+{
+  EXPECT_EQ(openpressod::PidSource::SteamPreheat,
+            OpenpressodConfig::fromString("[global]\npid_source = 'SteamPreheat'").pidSource());
+  EXPECT_EQ(openpressod::PidSource::SteamActive,
+            OpenpressodConfig::fromString("[global]\npid_source = 'SteamActive'").pidSource());
+  EXPECT_THROW(OpenpressodConfig::fromString("[global]\npid_source = 'unknown'").pidSource(),
+               std::bad_optional_access);
+  EXPECT_THROW(OpenpressodConfig::fromString("[global]\nmetrics_sampling_interval = 00:00:00").metricsSamplingInterval(),
+               std::invalid_argument);
 }

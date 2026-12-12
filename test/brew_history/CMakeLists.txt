@@ -1,7 +1,8 @@
 add_executable(brew_history_test 
     brew_history_manager_test.cpp
     brew_history_manager_test.hpp
-    brew_history_sampler_test.cpp
+    metrics_sampler_test.cpp
+    metrics_sampler_test.hpp
 
 )
 

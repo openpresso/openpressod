@@ -26,7 +26,7 @@ TEST_F(BrewHistoryManagerTest, StreamsStartMetadataProfileAndLiveSamplesWithStep
   ASSERT_TRUE(stream.next(message));
   expectSample(message);
 
-  manager->setCurrentStep(3);
+  sampler->setCurrentStep(3);
   do {
     ASSERT_TRUE(stream.next(message));
     ASSERT_TRUE(message.has_sample());
@@ -56,7 +56,7 @@ TEST_F(BrewHistoryManagerTest, LateSubscriberReceivesTheSameBufferedPrefixThenLi
     ASSERT_TRUE(late.next(message));
     EXPECT_EQ(expected.SerializeAsString(), message.SerializeAsString());
   }
-  manager->setCurrentStep(2);
+  sampler->setCurrentStep(2);
   do {
     ASSERT_TRUE(late.next(message));
     ASSERT_TRUE(message.has_sample());
@@ -80,7 +80,7 @@ TEST_F(BrewHistoryManagerTest, StopPersistsExactlyTheSamplesDeliveredToLiveSubsc
   for (auto& message : messages) {
     ASSERT_TRUE(live.next(message));
   }
-  manager->setCurrentStep(4);
+  sampler->setCurrentStep(4);
   BrewHistoryStream message;
   do {
     ASSERT_TRUE(live.next(message));
@@ -139,7 +139,7 @@ TEST_F(BrewHistoryManagerTest, CancellingOneActiveSubscriberLeavesOtherSubscribe
   ASSERT_TRUE(live.next(message));
   cancelled.context.TryCancel();
   EXPECT_EQ(grpc::StatusCode::CANCELLED, cancelled.finish().error_code());
-  manager->setCurrentStep(5);
+  sampler->setCurrentStep(5);
   do {
     ASSERT_TRUE(live.next(message));
     ASSERT_TRUE(message.has_sample());
@@ -155,7 +155,7 @@ TEST_F(BrewHistoryManagerTest, ConsecutiveBrewsResetStepSamplesAndProfileWithout
   startServer("01:00:00");
   std::vector<DatabaseId> ids;
   for (const auto* name : {"First", "Second"}) {
-    manager->setCurrentStep(99);
+    sampler->setCurrentStep(MetricsSampler::NO_BREW_STEP);
     const auto id = startBrew(makeProfile(name));
     ids.push_back(id);
     manager->stopBrew();
@@ -187,7 +187,7 @@ TEST_F(BrewHistoryManagerTest, MissingEntryAndCancellingTheLastSubscriberDoNotIn
   first.context.TryCancel();
   EXPECT_EQ(grpc::StatusCode::CANCELLED, first.finish().error_code());
 
-  manager->setCurrentStep(7);
+  sampler->setCurrentStep(7);
   auto& reconnected = subscribe(id);
   ASSERT_TRUE(reconnected.next(message));
   EXPECT_EQ(start, message.SerializeAsString());
@@ -311,6 +311,87 @@ TEST_F(BrewHistoryManagerTest, ActiveAndCompletedEntriesKeepRepositoryIdsAboveUi
   const auto replay = readToEnd(subscribe(id));
   ASSERT_EQ(3U, replay.size());
   expectCompleted(replay);
+}
+
+TEST_F(BrewHistoryManagerTest, MetricsSubscribersShareReadingsWithHistoryAcrossCancellation)
+{
+  ON_CALL(*pressure, getPressure()).WillByDefault([value = std::make_shared<unsigned>()] {
+    return ++*value;
+  });
+  startServer();
+  const std::weak_ptr coreLifetime{core};
+  core.reset();
+  ASSERT_TRUE(coreLifetime.expired());
+
+  grpc::ClientContext firstContext;
+  grpc::ClientContext secondContext;
+  const auto deadline = std::chrono::system_clock::now() + 5s;
+  firstContext.set_deadline(deadline);
+  secondContext.set_deadline(deadline);
+  auto first = stub->metrics(&firstContext, {});
+  auto second = stub->metrics(&secondContext, {});
+  Metrics a;
+  Metrics b;
+  ASSERT_TRUE(first->Read(&a));
+  ASSERT_TRUE(second->Read(&b));
+  EXPECT_FALSE(a.has_pidmetrics());
+  EXPECT_TRUE(a.has_brewtimer());
+
+  const auto id = manager->startBrew(makeProfile());
+  auto& live = subscribe(id);
+  BrewHistoryStream message;
+  ASSERT_TRUE(live.next(message));
+  ASSERT_TRUE(message.has_brewhistorystart());
+  // Leave the sampler in preparation for a full tick, then skip straight to step 1.
+  ASSERT_TRUE(first->Read(&a));
+  sampler->setCurrentStep(1);
+  ASSERT_TRUE(live.next(message));
+  ASSERT_TRUE(message.has_sample());
+  EXPECT_EQ(1U, message.sample().stepindex());
+  while (a.pressure() < message.sample().pressure()) {
+    ASSERT_TRUE(first->Read(&a));
+  }
+  while (b.pressure() < message.sample().pressure()) {
+    ASSERT_TRUE(second->Read(&b));
+  }
+  EXPECT_EQ(message.sample().pressure(), a.pressure());
+  EXPECT_EQ(message.sample().weight(), a.weight());
+  EXPECT_EQ(message.sample().flowrate(), a.flowrate());
+  EXPECT_EQ(a.SerializeAsString(), b.SerializeAsString());
+  firstContext.TryCancel();
+  EXPECT_EQ(grpc::StatusCode::CANCELLED, first->Finish().error_code());
+  ASSERT_TRUE(second->Read(&b));
+  ASSERT_TRUE(live.next(message));
+  ASSERT_TRUE(message.has_sample());
+  EXPECT_EQ(a.pressure() + 1, b.pressure());
+  EXPECT_EQ(message.sample().pressure(), b.pressure());
+  sampler->setCurrentStep(MetricsSampler::NO_BREW_STEP);
+  manager->stopBrew();
+  const auto tail = readToEnd(live);
+  ASSERT_FALSE(tail.empty());
+  EXPECT_TRUE(tail.back().has_brewhistorystop());
+  secondContext.TryCancel();
+  EXPECT_EQ(grpc::StatusCode::CANCELLED, second->Finish().error_code());
+}
+
+TEST_F(BrewHistoryManagerTest, BrewEntirelyBetweenTicksHasNoSamples)
+{
+  startServer("01:00:00");
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 5s);
+  auto reader = stub->metrics(&context, {});
+  Metrics metrics;
+  ASSERT_TRUE(reader->Read(&metrics));
+  const auto id = manager->startBrew(makeProfile());
+  sampler->setCurrentStep(0);
+  sampler->setCurrentStep(MetricsSampler::NO_BREW_STEP);
+  manager->stopBrew();
+  const auto replay = readToEnd(subscribe(id));
+  ASSERT_EQ(2U, replay.size());
+  EXPECT_TRUE(replay.front().has_brewhistorystart());
+  EXPECT_TRUE(replay.back().has_brewhistorystop());
+  context.TryCancel();
+  EXPECT_EQ(grpc::StatusCode::CANCELLED, reader->Finish().error_code());
 }
 
 } // namespace openpressod::test

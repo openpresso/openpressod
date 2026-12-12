@@ -14,22 +14,19 @@
 #include <grpcpp/security/server_credentials.h>
 #include <grpcpp/server_builder.h>
 #include <grpcpp/support/channel_arguments.h>
-#include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <spdlog/spdlog.h>
 
 using namespace openpressod;
 
 ServiceManager::ServiceManager(std::shared_ptr<AsyncEventDispatcher> dispatcher,
                                std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-                               libopenpresso::CorePtr core,
-                               std::shared_ptr<const BrewTimer> brewTimer,
+                               std::shared_ptr<MetricsSampler> sampler,
                                std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
                                std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository,
                                const OpenpressodConfig& config)
 : m_impl{std::move(dispatcher),
          std::move(brewHistoryManager),
-         std::move(core),
-         std::move(brewTimer),
+         std::move(sampler),
          std::move(profilesRepository),
          std::move(historyRepository)}
 , m_server{buildServer(config)}

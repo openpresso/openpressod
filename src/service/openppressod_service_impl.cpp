@@ -10,7 +10,6 @@
 #include "metrics_stream_reactor.hpp"
 #include "state_manager/state_manager.hpp"
 
-#include <chrono>
 #include <exception>
 #include <future>
 #include <memory>
@@ -23,7 +22,6 @@
 #include <grpcpp/server_context.h>
 #include <grpcpp/support/server_callback.h>
 #include <grpcpp/support/status.h>
-#include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/events.pb.h>
@@ -31,7 +29,6 @@
 #include <openpresso_proto/metrics.pb.h>
 #include <openpresso_proto/persistent_id.pb.h>
 #include <openpresso_proto/user_settings.pb.h>
-#include <spdlog/spdlog.h>
 #include <sqlite_orm/sqlite_orm.h>
 
 using namespace openpressod;
@@ -39,14 +36,12 @@ using namespace openpressod;
 OpenpressodServiceImpl::OpenpressodServiceImpl(
   std::shared_ptr<AsyncEventDispatcher> dispatcher,
   std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-  libopenpresso::CorePtr core,
-  std::shared_ptr<const BrewTimer> brewTimer,
+  std::shared_ptr<MetricsSampler> sampler,
   std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
   std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository)
 : m_dispatcher{std::move(dispatcher)}
 , m_brewHistoryManager{std::move(brewHistoryManager)}
-, m_core{std::move(core)}
-, m_brewTimer{std::move(brewTimer)}
+, m_sampler{std::move(sampler)}
 , m_profilesRepository{std::move(profilesRepository)}
 , m_historyRepository{std::move(historyRepository)}
 {
@@ -278,20 +273,10 @@ grpc::ServerWriteReactor<Event>* OpenpressodServiceImpl::events(
 }
 
 grpc::ServerWriteReactor<Metrics>* OpenpressodServiceImpl::metrics(
-  [[maybe_unused]] grpc::CallbackServerContext* context, const MetricsRequest* request)
+  [[maybe_unused]] grpc::CallbackServerContext* context,
+  [[maybe_unused]] const google::protobuf::Empty* request)
 {
-  auto updateRate = std::chrono::seconds{request->updaterate().seconds()} +
-                    std::chrono::nanoseconds{request->updaterate().nanos()};
-
-  try {
-    auto reactor =
-      std::make_unique<MetricsStreamReactor>(m_core, m_brewTimer, updateRate, request->pidsource());
-    return reactor.release();
-  }
-  catch (const std::runtime_error& e) {
-    spdlog::error(e.what());
-    return nullptr;
-  }
+  return std::make_unique<MetricsStreamReactor>(*m_sampler).release();
 }
 
 grpc::ServerWriteReactor<BrewHistoryStream>* OpenpressodServiceImpl::getBrewHistoryEntry(

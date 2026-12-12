@@ -8,7 +8,6 @@
 #include <grpcpp/server_context.h>
 #include <grpcpp/support/server_callback.h>
 #include <grpcpp/support/status.h>
-#include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/events.pb.h>
@@ -23,7 +22,7 @@ namespace openpressod
 
 class AsyncEventDispatcher;
 class BrewHistoryManager;
-class BrewTimer;
+class MetricsSampler;
 
 namespace db::brew_profiles
 {
@@ -38,8 +37,7 @@ class OpenpressodServiceImpl : public OpenpressoDaemon::CallbackService {
 public:
   OpenpressodServiceImpl(std::shared_ptr<AsyncEventDispatcher> dispatcher,
                          std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-                         libopenpresso::CorePtr core,
-                         std::shared_ptr<const BrewTimer> brewTimer,
+                         std::shared_ptr<MetricsSampler> sampler,
                          std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
                          std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository);
 
@@ -127,7 +125,7 @@ public:
                                           const google::protobuf::Empty* request) override;
 
   grpc::ServerWriteReactor<Metrics>* metrics(grpc::CallbackServerContext* context,
-                                             const MetricsRequest* request) override;
+                                             const google::protobuf::Empty* request) override;
 
   grpc::ServerWriteReactor<BrewHistoryStream>* getBrewHistoryEntry(grpc::CallbackServerContext* context,
                                                                    const PersistentId* request) override;
@@ -139,8 +137,7 @@ private:
 private:
   std::shared_ptr<AsyncEventDispatcher> m_dispatcher;
   std::shared_ptr<BrewHistoryManager> m_brewHistoryManager;
-  libopenpresso::CorePtr m_core;
-  std::shared_ptr<const BrewTimer> m_brewTimer;
+  std::shared_ptr<MetricsSampler> m_sampler;
   std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> m_profilesRepository;
   std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> m_historyRepository;
 };
