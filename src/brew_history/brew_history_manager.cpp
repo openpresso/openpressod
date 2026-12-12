@@ -33,7 +33,7 @@ BrewHistoryManager::~BrewHistoryManager()
   m_sampler.stopSampling();
 }
 
-void BrewHistoryManager::addStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor)
+void BrewHistoryManager::addStreamReactor(std::shared_ptr<BrewHistoryStreamReactor> reactor)
 {
   m_executor.executeDiscardResult(&BrewHistoryManager::doAddStreamReactor, this, std::move(reactor));
 }
@@ -43,17 +43,14 @@ void BrewHistoryManager::removeStreamReactor(const BrewHistoryStreamReactor* rea
   m_executor.executeDiscardResult(&BrewHistoryManager::doRemoveStreamReactor, this, reactor);
 }
 
-void BrewHistoryManager::prepareForBrew()
+DatabaseId BrewHistoryManager::startBrew(const BrewProfile& profile) noexcept
 {
-  m_sampler.prepareSampling();
-}
-
-void BrewHistoryManager::startBrew(DatabaseId brewId, BrewProfile profile)
-{
-  m_executor.executeDiscardResult(&BrewHistoryManager::doStartBrew, this, brewId, std::move(profile));
+  auto brewId = m_repository->createEmptyEntry().get();
+  m_executor.executeDiscardResult(&BrewHistoryManager::doStartBrew, this, brewId, profile);
   m_sampler.startSampling([this](auto... metrics) {
     m_executor.executeDiscardResult(&BrewHistoryManager::doPushSample, this, metrics...);
   });
+  return brewId;
 }
 
 void BrewHistoryManager::setCurrentStep(size_t step)
@@ -61,13 +58,13 @@ void BrewHistoryManager::setCurrentStep(size_t step)
   m_sampler.setCurrentStep(step);
 }
 
-std::future<void> BrewHistoryManager::stopBrew()
+void BrewHistoryManager::stopBrew() noexcept
 {
   m_sampler.stopSampling();
-  return m_executor.executeWithFuture(&BrewHistoryManager::doStopBrew, this);
+  m_executor.executeWithFuture(&BrewHistoryManager::doStopBrew, this).get();
 }
 
-void BrewHistoryManager::doAddStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor)
+void BrewHistoryManager::doAddStreamReactor(std::shared_ptr<BrewHistoryStreamReactor> reactor)
 {
   if (m_brewId.has_value() && reactor->brewId() == m_brewId.value()) {
     reactor->sendBrewStart(m_samplingInterval, m_brewStartTime, m_profile, m_samples);
@@ -75,7 +72,7 @@ void BrewHistoryManager::doAddStreamReactor(std::unique_ptr<BrewHistoryStreamRea
     return;
   }
 
-  m_repository->get(reactor->brewId(), [reactor = reactor.get()](auto&& entryFuture) {
+  m_repository->get(reactor->brewId(), [reactor](auto&& entryFuture) {
     try {
       auto entry = entryFuture.get();
       reactor->sendCompletedBrew(
@@ -125,7 +122,7 @@ void BrewHistoryManager::doStopBrew()
     .samples = std::move(m_samples),
   };
 
-  m_repository->completeEntry(m_brewId.value(), std::move(entry));
+  m_repository->completeEntry(m_brewId.value(), std::move(entry)).get();
   m_brewId.reset();
 }
 

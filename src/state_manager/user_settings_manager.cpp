@@ -39,6 +39,8 @@ void UserSettingsManager::loadSavedSettings()
 
   spdlog::trace("User settings content:\n{}", content);
 
+  // Older settings files omit flushPressure. Apply saved fields over the configured defaults.
+  m_currentSettings = m_defaultSettings;
   auto status = google::protobuf::util::JsonStringToMessage(content, &m_currentSettings);
   if (!status.ok()) {
     throw std::runtime_error{std::format("Failed to deserialize user settings: {}", status.message())};
@@ -94,11 +96,13 @@ UserSettings UserSettingsManager::makeDefaultSettings(const OpenpressodConfig& c
 {
   UserSettings settings;
   settings.set_steamtemperature(config.steamTemperature());
+  settings.set_flushpressure(config.flushPressure());
   return settings;
 }
 
 void UserSettingsManager::applySettings(StateManager& stateManager)
 {
   stateManager.setSteamTemperature(m_currentSettings.steamtemperature());
+  stateManager.setFlushPressure(m_currentSettings.flushpressure());
   spdlog::info("User settings applied");
 }

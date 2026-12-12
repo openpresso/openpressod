@@ -73,8 +73,7 @@ int main(int argc, char** argv)
                                              std::make_unique<BrewProfileManager>(config),
                                              std::make_unique<UserSettingsManager>(config),
                                              brewTimer,
-                                             historyManager,
-                                             history);
+                                             historyManager);
     const ServiceManager service{dispatcher, historyManager, core, brewTimer, profiles, history, config};
     std::unique_ptr<HttpServer> httpServer;
     if (config.httpEnable()) {

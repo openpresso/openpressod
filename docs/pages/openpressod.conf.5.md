@@ -258,6 +258,9 @@ Brew mode control parameters.
 `pressure`
 : Integer, optional. Default extraction pressure in millibars if user preset not found. Default: `9000`.
 
+`flush_pressure`
+: Integer, optional. Default utility flush pressure in millibars. Defaults to `12000`.
+
 `brew_temperature_window`
 : Integer, optional. Allowed temperature deviation around the target, in millidegrees Celsius. Default: `500`.
 

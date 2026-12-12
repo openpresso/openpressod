@@ -100,12 +100,16 @@ public:
                                           PowerState* response) override;
 
   grpc::ServerUnaryReactor* startBrew(grpc::CallbackServerContext* context,
-                                      const BrewStart* request,
+                                      const google::protobuf::Empty* request,
                                       google::protobuf::Empty* response) override;
 
-  grpc::ServerUnaryReactor* stopBrew(grpc::CallbackServerContext* context,
-                                     const google::protobuf::Empty* request,
-                                     google::protobuf::Empty* response) override;
+  grpc::ServerUnaryReactor* startFlush(grpc::CallbackServerContext* context,
+                                       const google::protobuf::Empty* request,
+                                       google::protobuf::Empty* response) override;
+
+  grpc::ServerUnaryReactor* stop(grpc::CallbackServerContext* context,
+                                 const google::protobuf::Empty* request,
+                                 google::protobuf::Empty* response) override;
 
   grpc::ServerUnaryReactor* getBrewState(grpc::CallbackServerContext* context,
                                          const google::protobuf::Empty* request,

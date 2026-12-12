@@ -57,8 +57,7 @@ Daemon::Daemon(const std::string& configPath)
                                                            std::move(profileManager),
                                                            std::move(settingsManager),
                                                            brewTimer,
-                                                           brewHistoryManager,
-                                                           historyRepository);
+                                                           brewHistoryManager);
 
   m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, core, config);
   m_service = std::make_unique<ServiceManager>(

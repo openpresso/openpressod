@@ -8,13 +8,11 @@
 
 #include <chrono>
 #include <cstddef>
-#include <future>
 #include <list>
 #include <memory>
 #include <optional>
 #include <vector>
 
-#include <libopenpresso/interfaces/brew_profiler.hpp>
 #include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <libopenpresso/types.hpp>
 #include <openpresso_proto/brew_profile.pb.h>
@@ -31,8 +29,6 @@ class AsyncBrewHistoryRepository;
 }
 
 class BrewHistoryManager {
-  using step_index_t = libopenpresso::interfaces::BrewProfiler::step_index_t;
-  using stopped_flag_t = libopenpresso::interfaces::BrewProfiler::stopped_flag_t;
   using Repository = db::brew_history::AsyncBrewHistoryRepository;
 
 public:
@@ -45,16 +41,15 @@ public:
   auto operator=(BrewHistoryManager&&) = delete;
   ~BrewHistoryManager();
 
-  void addStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor);
+  void addStreamReactor(std::shared_ptr<BrewHistoryStreamReactor> reactor);
   void removeStreamReactor(const BrewHistoryStreamReactor* reactor);
 
-  void prepareForBrew();
-  void startBrew(DatabaseId brewId, BrewProfile profile);
+  DatabaseId startBrew(const BrewProfile& profile) noexcept;
   void setCurrentStep(size_t step);
-  std::future<void> stopBrew();
+  void stopBrew() noexcept;
 
 private:
-  void doAddStreamReactor(std::unique_ptr<BrewHistoryStreamReactor> reactor);
+  void doAddStreamReactor(std::shared_ptr<BrewHistoryStreamReactor> reactor);
   void doRemoveStreamReactor(const BrewHistoryStreamReactor* reactor);
 
   void doStartBrew(DatabaseId brewId, BrewProfile profile);
@@ -74,8 +69,8 @@ private:
   BrewProfile m_profile;
   std::vector<BrewHistoryEntrySampleData> m_samples;
 
-  std::list<std::unique_ptr<BrewHistoryStreamReactor>> m_eventsSinks;
-  std::list<std::unique_ptr<BrewHistoryStreamReactor>> m_activeEventSinks;
+  std::list<std::shared_ptr<BrewHistoryStreamReactor>> m_eventsSinks;
+  std::list<std::shared_ptr<BrewHistoryStreamReactor>> m_activeEventSinks;
   ProceduresSerialExecutor m_executor;
   BrewHistorySampler m_sampler;
 };

@@ -106,11 +106,16 @@ void BrewHistoryStreamReactor::sendEntryNotFound()
 void BrewHistoryStreamReactor::worker()
 {
   std::list<BrewHistoryStream> queue;
+  grpc::Status status;
   while (true) {
     if (queue.empty()) {
       std::unique_lock lock(m_queueLock);
       m_queueCv.wait(lock, [this] { return m_cancelled || m_notFound || !m_messagesQueue.empty(); });
-      if (m_cancelled || m_notFound) {
+      if (m_notFound) {
+        status = grpc::Status{grpc::StatusCode::NOT_FOUND, "Brew history entry not found"};
+        break;
+      }
+      if (m_cancelled) {
         break;
       }
       queue.splice(queue.begin(), m_messagesQueue);
@@ -127,6 +132,5 @@ void BrewHistoryStreamReactor::worker()
     queue.pop_front();
   }
 
-  Finish(m_notFound ? grpc::Status{grpc::StatusCode::NOT_FOUND, "Brew history entry not found"}
-                    : grpc::Status::OK);
+  Finish(status);
 }

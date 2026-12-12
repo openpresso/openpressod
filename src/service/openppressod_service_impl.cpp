@@ -8,6 +8,7 @@
 #include "database/database_id.hpp"
 #include "events_stream_reactor.hpp"
 #include "metrics_stream_reactor.hpp"
+#include "state_manager/state_manager.hpp"
 
 #include <chrono>
 #include <exception>
@@ -175,22 +176,48 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::getPowerState(
   return reactor;
 }
 
-grpc::ServerUnaryReactor* OpenpressodServiceImpl::startBrew(grpc::CallbackServerContext* context,
-                                                            [[maybe_unused]] const BrewStart* request,
-                                                            [[maybe_unused]] google::protobuf::Empty* response)
-{
-  auto* reactor = context->DefaultReactor();
-  m_dispatcher->startBrew(makeVoidCallback(reactor));
-  return reactor;
-}
-
-grpc::ServerUnaryReactor* OpenpressodServiceImpl::stopBrew(
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::startBrew(
   grpc::CallbackServerContext* context,
   [[maybe_unused]] const google::protobuf::Empty* request,
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_dispatcher->stopBrew(makeVoidCallback(reactor));
+  m_dispatcher->startBrew([reactor](std::future<void> result) {
+    try {
+      result.get();
+      reactor->Finish(grpc::Status::OK);
+    }
+    catch (const BrewStartRejected& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::ABORTED, error.what()});
+    }
+  });
+  return reactor;
+}
+
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::startFlush(
+  grpc::CallbackServerContext* context,
+  [[maybe_unused]] const google::protobuf::Empty* request,
+  [[maybe_unused]] google::protobuf::Empty* response)
+{
+  auto* reactor = context->DefaultReactor();
+  m_dispatcher->startFlush([reactor](std::future<void> result) {
+    try {
+      result.get();
+      reactor->Finish(grpc::Status::OK);
+    }
+    catch (const BrewStartRejected& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::ABORTED, error.what()});
+    }
+  });
+  return reactor;
+}
+
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::stop(grpc::CallbackServerContext* context,
+                                                       [[maybe_unused]] const google::protobuf::Empty* request,
+                                                       [[maybe_unused]] google::protobuf::Empty* response)
+{
+  auto* reactor = context->DefaultReactor();
+  m_dispatcher->stop(makeVoidCallback(reactor));
   return reactor;
 }
 
@@ -270,7 +297,7 @@ grpc::ServerWriteReactor<Metrics>* OpenpressodServiceImpl::metrics(
 grpc::ServerWriteReactor<BrewHistoryStream>* OpenpressodServiceImpl::getBrewHistoryEntry(
   [[maybe_unused]] grpc::CallbackServerContext* context, const PersistentId* request)
 {
-  auto reactor = std::make_unique<BrewHistoryStreamReactor>(m_brewHistoryManager.get(), request->id());
+  auto reactor = std::make_shared<BrewHistoryStreamReactor>(m_brewHistoryManager.get(), request->id());
   auto* raw = reactor.get();
   m_brewHistoryManager->addStreamReactor(std::move(reactor));
   return raw;

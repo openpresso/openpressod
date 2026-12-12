@@ -29,8 +29,6 @@ public:
   BrewHistorySampler(const libopenpresso::CorePtr& core,
                      std::chrono::steady_clock::duration samplingInterval);
 
-  void prepareSampling();
-
   template <typename T>
   void startSampling(T&& callback)
   {

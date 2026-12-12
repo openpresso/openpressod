@@ -208,6 +208,7 @@ Brew mode control parameters.
 |-----|------|----------|---------|-------------|
 | `temperature` | Integer | No | `95000` | Default extraction temperature in millidegrees Celsius if user preset not found. |
 | `pressure` | Integer | No | `9000` | Default extraction pressure in millibars if user preset not found. |
+| `flush_pressure` | Integer | No | `12000` | Default utility flush pressure in millibars. User settings can override it. |
 | `brew_temperature_window` | Integer | No | `500` | Allowed temperature deviation around the target before brew is gated, in millidegrees Celsius. |
 
 ### `[brew.pid_settings]`

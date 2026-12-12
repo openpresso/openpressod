@@ -32,12 +32,12 @@ OpenpressodConfig OpenpressodConfig::fromFile(const std::filesystem::path& confi
   return OpenpressodConfig{toml::parse(configPath)};
 }
 
-OpenpressodConfig openpressod::OpenpressodConfig::fromString(const std::string& conf)
+OpenpressodConfig OpenpressodConfig::fromString(const std::string& conf)
 {
   return OpenpressodConfig{toml::parse_str(conf)};
 }
 
-std::filesystem::path openpressod::OpenpressodConfig::userSettingsPath() const
+std::filesystem::path OpenpressodConfig::userSettingsPath() const
 {
   return resolveDataPath(
     toml::find_or(m_config, "global", "user_settings_path", DEFAULT_USER_SETTINGS_FILE_NAME));
@@ -105,7 +105,7 @@ bool OpenpressodConfig::tcpEnable() const
   return toml::find_or(m_config, "service", "tcp_enable", DEFAULT_SERVICE_TCP_ENABLE);
 }
 
-std::string openpressod::OpenpressodConfig::tcpBindAddress() const
+std::string OpenpressodConfig::tcpBindAddress() const
 {
   return toml::find_or(m_config, "service", "tcp_bind_address", DEFAULT_SERVICE_TCP_BIND_ADDRESS);
 }
@@ -317,14 +317,19 @@ libopenpresso::time_delta_t OpenpressodConfig::heaterReadyHysteresisPeriod() con
   return period;
 }
 
-libopenpresso::millidegrees_t openpressod::OpenpressodConfig::brewTemperature() const
+libopenpresso::millidegrees_t OpenpressodConfig::brewTemperature() const
 {
   return toml::find_or(m_config, "brew", "temperature", DEFAULT_BREW_TEMPERATURE);
 }
 
-libopenpresso::millibars_t openpressod::OpenpressodConfig::brewPressure() const
+libopenpresso::millibars_t OpenpressodConfig::brewPressure() const
 {
   return toml::find_or(m_config, "brew", "pressure", DEFAULT_BREW_PRESSURE);
+}
+
+libopenpresso::millibars_t OpenpressodConfig::flushPressure() const
+{
+  return toml::find_or(m_config, "brew", "flush_pressure", DEFAULT_FLUSH_PRESSURE);
 }
 
 libopenpresso::millidegrees_t OpenpressodConfig::brewTemperatureWindow() const

@@ -18,11 +18,6 @@ BrewHistorySampler::BrewHistorySampler(const libopenpresso::CorePtr& core,
 {
 }
 
-void BrewHistorySampler::prepareSampling()
-{
-  m_preparation.store(Preparation::Waiting, std::memory_order_relaxed);
-}
-
 void BrewHistorySampler::stopSampling()
 {
   if (!m_isRunning) {
@@ -37,6 +32,7 @@ void BrewHistorySampler::stopSampling()
 
   m_isRunning = false;
   m_samplingStopFlag = {};
+  m_preparation.store(Preparation::Waiting, std::memory_order_relaxed);
 }
 
 void BrewHistorySampler::setCurrentStep(size_t step)

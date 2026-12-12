@@ -104,6 +104,7 @@ public:
   libopenpresso::millidegrees_t brewTemperature() const;
   libopenpresso::millibars_t brewPressure() const;
   libopenpresso::millidegrees_t brewTemperatureWindow() const;
+  libopenpresso::millibars_t flushPressure() const;
   // [brew.pid_settings]
   libopenpresso::PidSettings brewTemperatureControllerPidSettings() const;
 
