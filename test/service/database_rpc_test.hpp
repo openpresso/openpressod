@@ -121,7 +121,6 @@ protected:
     historyPath = (directory / "history.sqlite").string();
     profiles = std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(profilesPath);
     history = std::make_shared<db::brew_history::AsyncBrewHistoryRepository>(historyPath);
-    const auto core = std::make_shared<NiceMock<MockLibopenpressoCore>>();
     auto steamInput = std::make_shared<NiceMock<MockLogicalInput>>();
     auto steamController = std::make_shared<NiceMock<MockTemperatureController>>();
     auto weight = std::make_shared<NiceMock<MockWeightSensor>>();
@@ -385,6 +384,8 @@ protected:
     return rpc(&OpenpressoDaemon::Stub::setPowerState, request, response);
   }
 
+  std::shared_ptr<NiceMock<MockLibopenpressoCore>> core =
+    std::make_shared<NiceMock<MockLibopenpressoCore>>();
   std::shared_ptr<NiceMock<MockBrewProfiler>> profiler = std::make_shared<NiceMock<MockBrewProfiler>>();
   std::shared_ptr<NiceMock<MockPressureController>> pump =
     std::make_shared<NiceMock<MockPressureController>>();

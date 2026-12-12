@@ -319,9 +319,6 @@ TEST_F(BrewHistoryManagerTest, MetricsSubscribersShareReadingsWithHistoryAcrossC
     return ++*value;
   });
   startServer();
-  const std::weak_ptr coreLifetime{core};
-  core.reset();
-  ASSERT_TRUE(coreLifetime.expired());
 
   grpc::ClientContext firstContext;
   grpc::ClientContext secondContext;

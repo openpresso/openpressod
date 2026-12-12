@@ -36,13 +36,13 @@ Daemon::Daemon(const std::string& configPath)
   auto deviceConfig = LibopenpressoConfigMaker(config, spdlog::default_logger()).make();
   spdlog::debug("Device config created");
 
-  const auto core = libopenpresso::getCore(deviceConfig);
-  auto leds = std::make_unique<LedsHandler>(core);
-  auto statusManager = std::make_unique<StatusManager>(core, config, std::move(leds));
-  auto stateManager = std::make_unique<StateManager>(core, std::move(statusManager));
+  m_core = libopenpresso::getCore(deviceConfig);
+  auto leds = std::make_unique<LedsHandler>(m_core);
+  auto statusManager = std::make_unique<StatusManager>(m_core, config, std::move(leds));
+  auto stateManager = std::make_unique<StateManager>(m_core, std::move(statusManager));
   auto profileManager = setupBrewProfileManager(config);
   auto settingsManager = setupUserSettingsManager(config);
-  auto sampler = std::make_shared<MetricsSampler>(core, config);
+  auto sampler = std::make_shared<MetricsSampler>(m_core, config);
   auto profilesRepository =
     std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(config.profilesDatabasePath());
 
@@ -56,7 +56,7 @@ Daemon::Daemon(const std::string& configPath)
   auto dispatcher = std::make_shared<AsyncEventDispatcher>(
     std::move(stateManager), std::move(profileManager), std::move(settingsManager), sampler, brewHistoryManager);
 
-  m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, core, config);
+  m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, m_core, config);
   m_service = std::make_unique<ServiceManager>(
     dispatcher, brewHistoryManager, sampler, profilesRepository, historyRepository, config);
   if (config.httpEnable()) {
