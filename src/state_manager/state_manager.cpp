@@ -21,6 +21,7 @@ using namespace openpressod;
 StateManager::StateManager(const core_ptr_t& core, std::unique_ptr<StatusManager>&& statusManager)
 : m_steam{core->getLogicalInput(libopenpresso_config_labels::STEAM_BUTTON_LABEL)->getState()}
 , m_brewProfiler{core->getBrewProfiler(libopenpresso_config_labels::BREW_PROFILER_LABEL)}
+, m_flushManager{core}
 , m_brewTemperatureController{
     core->getTemperatureController(libopenpresso_config_labels::BREW_TEMPERATURE_CONTROLLER_LABEL),
   }
@@ -47,6 +48,7 @@ void StateManager::setPowerState(bool state)
 
   if (m_power) {
     m_brewProfiler->deactivate();
+    m_flushManager.deactivate();
     m_steamController->deactivate();
     m_brewTemperatureController->deactivate();
     m_statusManager->disable();
@@ -63,36 +65,61 @@ void StateManager::setPowerState(bool state)
   m_power = state;
 }
 
-bool StateManager::getBrewState() const noexcept
+BrewStatus StateManager::getBrewStatus() const noexcept
 {
-  return m_brewProfiler->isActive();
+  if (m_flushManager.isActive()) {
+    return BrewStatus::BrewStatus_Flushing;
+  }
+  return m_brewProfiler->isActive() || m_profilerStopWaiting ? BrewStatus::BrewStatus_Brewing
+                                                             : BrewStatus::BrewStatus_DISABLED;
 }
 
 void StateManager::startBrew()
 {
-  if (m_brewProfiler->isActive()) {
-    spdlog::warn("Brew process is already running");
-    return;
+  if (getBrewStatus() != BrewStatus::BrewStatus_DISABLED) {
+    throw BrewStartRejected{"Brew process is already running"};
   }
 
   spdlog::debug("Starting brew process");
 
   if (!m_power) {
-    throw std::runtime_error{"Cannot start brew while power is off"};
+    throw BrewStartRejected{"Cannot start brew while power is off"};
   }
 
   if (m_steam) {
-    throw std::runtime_error{"Cannot start brew in steam mode"};
+    throw BrewStartRejected{"Cannot start brew in steam mode"};
   }
 
   m_brewProfiler->activate();
+  m_profilerStopWaiting = true;
 
   spdlog::debug("Brew process started");
 }
 
-void StateManager::stopBrew()
+void StateManager::startFlush()
 {
-  if (!m_brewProfiler->isActive()) {
+  if (getBrewStatus() != BrewStatus::BrewStatus_DISABLED) {
+    throw BrewStartRejected{"Brew process is already running"};
+  }
+
+  spdlog::debug("Starting brew process");
+
+  if (!m_power) {
+    throw BrewStartRejected{"Cannot start flush while power is off"};
+  }
+
+  if (m_steam) {
+    throw BrewStartRejected{"Cannot start flush in steam mode"};
+  }
+
+  m_flushManager.activate();
+
+  spdlog::debug("Brew process started");
+}
+
+void StateManager::stop() noexcept
+{
+  if (!m_brewProfiler->isActive() && !m_flushManager.isActive()) {
     spdlog::warn("Brew process is already stopped");
     return;
   }
@@ -100,6 +127,7 @@ void StateManager::stopBrew()
   spdlog::debug("Stopping brew process");
 
   m_brewProfiler->deactivate();
+  m_flushManager.deactivate();
 
   spdlog::debug("Brew process stopped");
 }
@@ -137,7 +165,7 @@ void StateManager::setSteamModeState(bool state)
 
   spdlog::debug("Steam mode state change from {} to: {}", m_steam ? "ON" : "OFF", state ? "ON" : "OFF");
 
-  if (m_brewProfiler->isActive()) {
+  if (getBrewStatus() != BrewStatus::BrewStatus_DISABLED) {
     throw std::runtime_error{"Cannot switch to steam mode while brewing"};
   }
 
@@ -159,7 +187,7 @@ void StateManager::setSteamModeState(bool state)
 
 void StateManager::resetScales()
 {
-  if (m_brewProfiler->isActive()) {
+  if (getBrewStatus() == BrewStatus::BrewStatus_Brewing) {
     throw std::runtime_error{"Cannot reset scale while brewing"};
   }
   m_weightSensor->tare();
@@ -178,4 +206,14 @@ HeatingStatus StateManager::heatingStatus() const noexcept
 void StateManager::setHeatingStatusChangeCallback(std::function<void(HeatingStatus)> callback)
 {
   m_statusManager->setCallback(std::move(callback));
+}
+
+void StateManager::setFlushPressure(libopenpresso::millibars_t pressure)
+{
+  m_flushManager.setPressure(pressure);
+}
+
+void StateManager::profilerStopReceived() noexcept
+{
+  m_profilerStopWaiting = false;
 }

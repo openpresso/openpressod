@@ -2,6 +2,7 @@
 
 #include "database/brew_profile_fingerprint.hpp"
 #include "database/database_id.hpp"
+#include "database/pagination.hpp"
 #include "database/steps_schema.hpp"
 #include "schema.hpp"
 
@@ -9,13 +10,19 @@
 #include <cstdint>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <sqlite3.h>
+#include <stdexcept>
 #include <string>
 #include <system_error>
+#include <type_traits>
 #include <utility>
+#include <vector>
 
 #include <google/protobuf/util/time_util.h>
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
+#include <openpresso_proto/sort_direction.pb.h>
 #include <sqlite_orm/sqlite_orm.h>
 
 using namespace openpressod::db::brew_profiles;
@@ -79,12 +86,17 @@ openpressod::PersistentBrewProfile BrewProfilesRepository::get(DatabaseId id)
   return result;
 }
 
-void BrewProfilesRepository::erase(DatabaseId id)
+void BrewProfilesRepository::erase(const PersistentIdList& ids)
 {
-  m_storage.remove<ProfileRow>(id); // ON DELETE CASCADE removes steps
-  if (m_storage.changes() == 0) {
-    throw std::system_error{sqlite_orm::orm_error_code::not_found};
+  auto transaction = m_storage.immediate_transaction_guard();
+  const std::set<DatabaseId> uniqueIds(ids.id().begin(), ids.id().end());
+  for (const auto profileId : uniqueIds) {
+    m_storage.remove<ProfileRow>(profileId); // ON DELETE CASCADE removes steps.
+    if (m_storage.changes() == 0) {
+      throw std::system_error{sqlite_orm::orm_error_code::not_found};
+    }
   }
+  transaction.commit();
 }
 
 openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfile& profile)
@@ -107,39 +119,18 @@ openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfil
 
 openpressod::BrewProfilesSearchResult BrewProfilesRepository::find(const FindBrewProfiles& query)
 {
-  using namespace sqlite_orm;
-  using google::protobuf::util::TimeUtil;
-
-  const int64_t limit = query.limit() == 0 ? -1LL : static_cast<int64_t>(query.limit());
-
-  auto timestamp = [](const auto& value) -> uint64_t { return TimeUtil::TimestampToSeconds(value); };
-
-  const std::optional<int64_t> minCreated =
-    query.has_mincreated() ? std::optional{timestamp(query.mincreated())} : std::nullopt;
-
-  const std::optional<int64_t> maxCreated =
-    query.has_maxcreated() ? std::optional{timestamp(query.maxcreated())} : std::nullopt;
-
-  const std::optional<int64_t> minModified =
-    query.has_minmodified() ? std::optional{timestamp(query.minmodified())} : std::nullopt;
-
-  const std::optional<int64_t> maxModified =
-    query.has_maxmodified() ? std::optional{timestamp(query.maxmodified())} : std::nullopt;
-
-  const std::string pattern = query.has_namepattern() ? query.namepattern() : "%";
+  const auto field = query.sortfield();
+  if (!BrewProfileSortField_IsValid(field)) {
+    throw std::invalid_argument{"Unknown brew profile sort field"};
+  }
+  if (!SortDirection_IsValid(query.sortdirection())) {
+    throw std::invalid_argument{"Unknown sort direction"};
+  }
 
   auto transaction = m_storage.deferred_transaction_guard();
-
-  const auto rows = m_storage.get_all<ProfileRow>(
-    where(c(&ProfileRow::created) >= ifnull<uint64_t>(minCreated, &ProfileRow::created) &&
-          c(&ProfileRow::created) <= ifnull<uint64_t>(maxCreated, &ProfileRow::created) &&
-          c(&ProfileRow::modified) >= ifnull<uint64_t>(minModified, &ProfileRow::modified) &&
-          c(&ProfileRow::modified) <= ifnull<uint64_t>(maxModified, &ProfileRow::modified) &&
-          like(&ProfileRow::name, pattern)),
-    order_by(&ProfileRow::id),
-    sqlite_orm::limit(limit, sqlite_orm::offset(query.offset())));
-
   BrewProfilesSearchResult result;
+  const auto rows = selectSearchRows(query, *result.mutable_nextpagecursor());
+
   for (const auto& row : rows) {
     auto* profile = result.add_profiles();
     toPersistentProfile(row, *profile);
@@ -147,8 +138,90 @@ openpressod::BrewProfilesSearchResult BrewProfilesRepository::find(const FindBre
   }
 
   transaction.commit();
-
   return result;
+}
+
+auto BrewProfilesRepository::searchFilters(const FindBrewProfiles& query)
+{
+  using namespace sqlite_orm;
+  using google::protobuf::util::TimeUtil;
+
+  const auto minCreated = query.has_mincreated()
+                            ? std::optional{TimeUtil::TimestampToSeconds(query.mincreated())}
+                            : std::nullopt;
+  const auto maxCreated = query.has_maxcreated()
+                            ? std::optional{TimeUtil::TimestampToSeconds(query.maxcreated())}
+                            : std::nullopt;
+  const auto minModified = query.has_minmodified()
+                             ? std::optional{TimeUtil::TimestampToSeconds(query.minmodified())}
+                             : std::nullopt;
+  const auto maxModified = query.has_maxmodified()
+                             ? std::optional{TimeUtil::TimestampToSeconds(query.maxmodified())}
+                             : std::nullopt;
+  const std::string pattern = query.has_namepattern() ? query.namepattern() : "%";
+
+  return c(&ProfileRow::created) >= ifnull<int64_t>(minCreated, &ProfileRow::created) &&
+         c(&ProfileRow::created) <= ifnull<int64_t>(maxCreated, &ProfileRow::created) &&
+         c(&ProfileRow::modified) >= ifnull<int64_t>(minModified, &ProfileRow::modified) &&
+         c(&ProfileRow::modified) <= ifnull<int64_t>(maxModified, &ProfileRow::modified) &&
+         like(&ProfileRow::name, pattern);
+}
+
+std::vector<ProfileRow> BrewProfilesRepository::selectSearchRows(const FindBrewProfiles& query,
+                                                                 std::string& nextCursor)
+{
+  switch (query.sortfield()) {
+  case BrewProfileSortField_DateCreated:
+    return selectSearchRowsBy(query, &ProfileRow::created, nextCursor);
+  case BrewProfileSortField_DateModified:
+    return selectSearchRowsBy(query, &ProfileRow::modified, nextCursor);
+  case BrewProfileSortField_ProfileName:
+    return selectSearchRowsBy(query, &ProfileRow::name, nextCursor);
+  default:
+    return selectSearchRowsBy(query, &ProfileRow::id, nextCursor);
+  }
+}
+
+template <typename Key>
+std::vector<ProfileRow> BrewProfilesRepository::selectSearchRowsBy(const FindBrewProfiles& query,
+                                                                   Key ProfileRow::* column,
+                                                                   std::string& nextCursor)
+{
+  using namespace sqlite_orm;
+
+  const auto filters = searchFilters(query);
+  const bool ascending = query.sortdirection() != SortDirection_Descending;
+  constexpr bool nameSort = std::is_same_v<Key, std::string>;
+  const auto order = pageOrder<nameSort>(column, &ProfileRow::id, ascending);
+  const auto rowLimit = pageSize(query.limit());
+  const auto maxRows = limit(rowLimit + 1);
+  std::vector<ProfileRow> rows;
+  if (query.cursor().empty()) {
+    rows = m_storage.get_all<ProfileRow>(where(filters), order, maxRows);
+  }
+  else {
+    const auto cursor = decodeCursor<Key>(query.cursor());
+    if (ascending) {
+      const auto after =
+        cursorCondition<SortDirection_Ascending, nameSort>(column, &ProfileRow::id, cursor);
+      rows = m_storage.get_all<ProfileRow>(where(filters && after), order, maxRows);
+    }
+    else {
+      const auto after =
+        cursorCondition<SortDirection_Descending, nameSort>(column, &ProfileRow::id, cursor);
+      rows = m_storage.get_all<ProfileRow>(where(filters && after), order, maxRows);
+    }
+  }
+
+  if (rows.size() > rowLimit) {
+    rows.pop_back();
+    const auto& last = rows.back();
+    nextCursor = encodeCursor(PaginationCursor{
+      .id = static_cast<int64_t>(last.id),
+      .key = std::invoke(column, last),
+    });
+  }
+  return rows;
 }
 
 ProfileRow BrewProfilesRepository::makeProfileRow(DatabaseId id, const BrewProfile& profile)

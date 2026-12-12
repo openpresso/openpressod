@@ -17,7 +17,6 @@
 #include <utility>
 #include <variant>
 
-#include <libopenpresso/types.hpp>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
 #include <openpresso_proto/user_settings.pb.h>
@@ -26,26 +25,20 @@ namespace openpressod
 {
 
 class BrewProfile;
-class BrewTimer;
+class MetricsSampler;
 class EventsStreamReactor;
-
-namespace db::brew_history
-{
-class AsyncBrewHistoryRepository;
-}
 
 class AsyncEventDispatcher : public ButtonsEventSink {
   using step_index_t = libopenpresso::interfaces::BrewProfiler::step_index_t;
   using stopped_flag_t = libopenpresso::interfaces::BrewProfiler::stopped_flag_t;
-  using HistoryRepository = db::brew_history::AsyncBrewHistoryRepository;
+  using ProfilerEvent = std::variant<step_index_t, stopped_flag_t>;
 
 public:
   AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
                        std::unique_ptr<BrewProfileManager> brewProfileManager,
                        std::unique_ptr<UserSettingsManager> userSettingsManager,
-                       std::shared_ptr<BrewTimer> m_brewTimer,
-                       std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-                       std::shared_ptr<HistoryRepository> repository);
+                       std::shared_ptr<MetricsSampler> sampler,
+                       std::shared_ptr<BrewHistoryManager> brewHistoryManager);
   AsyncEventDispatcher(const AsyncEventDispatcher&) = delete;
   AsyncEventDispatcher(AsyncEventDispatcher&&) = delete;
   auto operator=(const AsyncEventDispatcher&) = delete;
@@ -84,7 +77,10 @@ public:
   void startBrew(Cb&& callback);
 
   template <typename Cb>
-  void stopBrew(Cb&& callback);
+  void startFlush(Cb&& callback);
+
+  template <typename Cb>
+  void stop(Cb&& callback);
 
   template <typename Cb>
   void getSteamModeState(Cb&& callback);
@@ -100,12 +96,16 @@ public:
 
   void addEventsStreamReactor(std::unique_ptr<EventsStreamReactor> reactor);
   void releaseEventsStreamReactor(const EventsStreamReactor* reactor);
+  void notifyPersistentProfilesChanged();
+  void notifyBrewHistoryChanged();
 
 private:
   void doSetPowerState(bool state);
   void doSetSteamModeState(bool state);
   void doStartBrew();
-  void doStopBrew();
+  void doStartFlush();
+  void doStop();
+  void profilerStopCallback();
   void doNotifyBrewStepChange(step_index_t step);
   void sendInitialState(const std::unique_ptr<EventsStreamReactor>& sink);
   void brewCallback(std::variant<step_index_t, stopped_flag_t> step);
@@ -116,12 +116,10 @@ private:
   std::unique_ptr<BrewProfileManager> m_brewProfileManager;
   std::unique_ptr<UserSettingsManager> m_userSettings;
   std::shared_ptr<BrewHistoryManager> m_brewHistoryManager;
-  std::shared_ptr<HistoryRepository> m_historyRepository;
   std::optional<DatabaseId> m_brewId;
   std::list<std::unique_ptr<EventsStreamReactor>> m_eventsSinks;
+  std::shared_ptr<MetricsSampler> m_sampler;
   ProceduresSerialExecutor m_executor;
-  libopenpresso::callback_descriptor_t m_brewCallback;
-  std::shared_ptr<BrewTimer> m_brewTimer;
 };
 
 template <typename Cb>
@@ -149,7 +147,7 @@ inline void AsyncEventDispatcher::setBrewProfile(BrewProfile profile, Cb&& callb
 {
   m_executor.executeWithCallback(
     [this, profile = std::move(profile)] mutable {
-      if (m_stateManager->getBrewState()) {
+      if (m_stateManager->getBrewStatus() != BrewStatus_DISABLED) {
         throw std::runtime_error{"Cannot change profile while brewing"};
       }
       m_brewProfileManager->saveProfile(profile);
@@ -185,7 +183,7 @@ inline void AsyncEventDispatcher::getBrewState(Cb&& callback)
   m_executor.executeWithCallback(
     [this] {
       BrewState state;
-      state.set_isactive(m_stateManager->getBrewState());
+      state.set_status(m_stateManager->getBrewStatus());
       if (m_brewId.has_value()) {
         state.set_brewid(m_brewId.value());
       }
@@ -201,9 +199,15 @@ inline void AsyncEventDispatcher::startBrew(Cb&& callback)
 }
 
 template <typename Cb>
-inline void AsyncEventDispatcher::stopBrew(Cb&& callback)
+inline void AsyncEventDispatcher::startFlush(Cb&& callback)
 {
-  m_executor.executeWithCallback(&AsyncEventDispatcher::doStopBrew, std::forward<Cb>(callback), this);
+  m_executor.executeWithCallback(&AsyncEventDispatcher::doStartFlush, std::forward<Cb>(callback), this);
+}
+
+template <typename Cb>
+inline void AsyncEventDispatcher::stop(Cb&& callback)
+{
+  m_executor.executeWithCallback(&AsyncEventDispatcher::doStop, std::forward<Cb>(callback), this);
 }
 
 template <typename Cb>

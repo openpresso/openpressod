@@ -10,10 +10,10 @@
 #include "database/brew_profiles/async_repository.hpp"
 #include "http_server/http_server.hpp"
 #include "leds/leds_handler.hpp"
+#include "metrics/metrics_sampler.hpp"
 #include "service/brew_history_stream_reactor.hpp"
 #include "service/service_manager.hpp"
 #include "state_manager/brew_profile_manager.hpp"
-#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/status_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
@@ -36,13 +36,13 @@ Daemon::Daemon(const std::string& configPath)
   auto deviceConfig = LibopenpressoConfigMaker(config, spdlog::default_logger()).make();
   spdlog::debug("Device config created");
 
-  auto core = libopenpresso::getCore(deviceConfig);
-  auto leds = std::make_unique<LedsHandler>(core);
-  auto statusManager = std::make_unique<StatusManager>(core, config, std::move(leds));
-  auto stateManager = std::make_unique<StateManager>(core, std::move(statusManager));
+  m_core = libopenpresso::getCore(deviceConfig);
+  auto leds = std::make_unique<LedsHandler>(m_core);
+  auto statusManager = std::make_unique<StatusManager>(m_core, config, std::move(leds));
+  auto stateManager = std::make_unique<StateManager>(m_core, std::move(statusManager));
   auto profileManager = setupBrewProfileManager(config);
   auto settingsManager = setupUserSettingsManager(config);
-  auto brewTimer = std::make_shared<BrewTimer>();
+  auto sampler = std::make_shared<MetricsSampler>(m_core, config);
   auto profilesRepository =
     std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(config.profilesDatabasePath());
 
@@ -51,18 +51,14 @@ Daemon::Daemon(const std::string& configPath)
   profileManager->applyBrewProfile(*stateManager);
   settingsManager->applySettings(*stateManager);
 
-  auto brewHistoryManager = std::make_shared<BrewHistoryManager>(core, historyRepository, config);
+  auto brewHistoryManager = std::make_shared<BrewHistoryManager>(sampler, historyRepository);
 
-  auto dispatcher = std::make_shared<AsyncEventDispatcher>(std::move(stateManager),
-                                                           std::move(profileManager),
-                                                           std::move(settingsManager),
-                                                           brewTimer,
-                                                           brewHistoryManager,
-                                                           historyRepository);
+  auto dispatcher = std::make_shared<AsyncEventDispatcher>(
+    std::move(stateManager), std::move(profileManager), std::move(settingsManager), sampler, brewHistoryManager);
 
-  m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, core, config);
+  m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, m_core, config);
   m_service = std::make_unique<ServiceManager>(
-    dispatcher, brewHistoryManager, core, std::move(brewTimer), profilesRepository, historyRepository, config);
+    dispatcher, brewHistoryManager, sampler, profilesRepository, historyRepository, config);
   if (config.httpEnable()) {
     m_httpServer = std::make_unique<HttpServer>(config, m_service->inProcessChannel());
   }

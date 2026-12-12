@@ -9,10 +9,10 @@
 #include "http_server/http_server.hpp"
 #include "libopenpresso_core_mock.hpp"
 #include "logical_input_mock.hpp"
+#include "metrics/metrics_sampler.hpp"
 #include "pressure_sensor_mock.hpp"
 #include "service/service_manager.hpp"
 #include "state_manager/brew_profile_manager.hpp"
-#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/status_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
@@ -56,26 +56,25 @@ int main(int argc, char** argv)
 
     auto stateManager =
       std::make_unique<StateManager>(core, std::make_unique<StatusManager>(core, config, nullptr));
-    auto brewTimer = std::make_shared<BrewTimer>();
+    auto sampler = std::make_shared<MetricsSampler>(core, config);
     auto profiles = std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(":memory:");
     auto history = std::make_shared<db::brew_history::AsyncBrewHistoryRepository>(":memory:");
     const auto brewId = history->createEmptyEntry().get();
     history
       ->completeEntry(brewId,
                       {.brewStartTime = {},
-                       .samplingInterval = config.brewHistorySamplingInterval(),
+                       .samplingInterval = config.metricsSamplingInterval(),
                        .profile = {},
                        .samples = {}})
       .get();
-    auto historyManager = std::make_shared<BrewHistoryManager>(core, history, config);
+    auto historyManager = std::make_shared<BrewHistoryManager>(sampler, history);
     const auto dispatcher =
       std::make_shared<AsyncEventDispatcher>(std::move(stateManager),
                                              std::make_unique<BrewProfileManager>(config),
                                              std::make_unique<UserSettingsManager>(config),
-                                             brewTimer,
-                                             historyManager,
-                                             history);
-    const ServiceManager service{dispatcher, historyManager, core, brewTimer, profiles, history, config};
+                                             sampler,
+                                             historyManager);
+    const ServiceManager service{dispatcher, historyManager, sampler, profiles, history, config};
     std::unique_ptr<HttpServer> httpServer;
     if (config.httpEnable()) {
       httpServer = std::make_unique<HttpServer>(config, service.inProcessChannel());

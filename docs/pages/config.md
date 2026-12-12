@@ -44,11 +44,13 @@ Main system-wide parameters.
 | `user_settings_path` | String | No | `user_settings.json` | Absolute path or path relative to `daemon_data_directory` for runtime user settings. |
 | `brew_profile_path` | String | No | `brew_profile.json` | Absolute path or path relative to `daemon_data_directory` for the active brew profile. |
 | `history_database_path` | String | No | `brew_history.db` | Absolute path or path relative to `daemon_data_directory` for the brew history database. |
-| `brew_history_sampling_interval` | TOML time | No | `00:00:00.100` | Interval between metrics samples within a brew history entry. |
+| `metrics_sampling_interval` | TOML time | No | `00:00:00.100` | Positive sampling interval shared by live metrics and brew history. |
 | `profiles_database_path` | String | No | `profiles.db` | Absolute path or path relative to `daemon_data_directory` for the brew profiles database. |
 | `i2c_bus` | String | No | `/dev/i2c-0` | I²C bus device path. |
 | `gpio_chip` | String | No | `/dev/gpiochip0` | GPIO chip device path. |
-| `pid_state_monitoring_enabled` | Boolean | No | `false` | Enables detailed diagnostic PID state publishing over the metrics stream. |
+| `pid_source` | String | No | `"None"` | Selects PID data for live metrics. Use `None`, `Brew`, `SteamPreheat` or `SteamActive`. |
+
+All metrics clients receive the same readings at the configured interval. Sampling pauses when no client is connected and no brew is active. History records readings from the first active profile step onward. A step shorter than the interval can be missed, and a short brew can have no samples.
 
 The four data-file paths accept a filename (for example, `history_database_path = "history.db"`), a nested relative path, or an absolute path. Relative paths and default filenames resolve under `daemon_data_directory`; absolute paths are used unchanged. With the default directory, the history database path is `@OPENPRESSOD_DATA_DIR@/brew_history.db`.
 
@@ -208,6 +210,7 @@ Brew mode control parameters.
 |-----|------|----------|---------|-------------|
 | `temperature` | Integer | No | `95000` | Default extraction temperature in millidegrees Celsius if user preset not found. |
 | `pressure` | Integer | No | `9000` | Default extraction pressure in millibars if user preset not found. |
+| `flush_pressure` | Integer | No | `12000` | Default utility flush pressure in millibars. User settings can override it. |
 | `brew_temperature_window` | Integer | No | `500` | Allowed temperature deviation around the target before brew is gated, in millidegrees Celsius. |
 
 ### `[brew.pid_settings]`

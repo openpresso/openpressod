@@ -8,8 +8,8 @@
 #include "database/database_id.hpp"
 #include "events_stream_reactor.hpp"
 #include "metrics_stream_reactor.hpp"
+#include "state_manager/state_manager.hpp"
 
-#include <chrono>
 #include <exception>
 #include <future>
 #include <memory>
@@ -22,7 +22,6 @@
 #include <grpcpp/server_context.h>
 #include <grpcpp/support/server_callback.h>
 #include <grpcpp/support/status.h>
-#include <libopenpresso/interfaces/libopenpresso_core.hpp>
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/events.pb.h>
@@ -30,7 +29,6 @@
 #include <openpresso_proto/metrics.pb.h>
 #include <openpresso_proto/persistent_id.pb.h>
 #include <openpresso_proto/user_settings.pb.h>
-#include <spdlog/spdlog.h>
 #include <sqlite_orm/sqlite_orm.h>
 
 using namespace openpressod;
@@ -38,14 +36,12 @@ using namespace openpressod;
 OpenpressodServiceImpl::OpenpressodServiceImpl(
   std::shared_ptr<AsyncEventDispatcher> dispatcher,
   std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-  libopenpresso::CorePtr core,
-  std::shared_ptr<const BrewTimer> brewTimer,
+  std::shared_ptr<MetricsSampler> sampler,
   std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
   std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository)
 : m_dispatcher{std::move(dispatcher)}
 , m_brewHistoryManager{std::move(brewHistoryManager)}
-, m_core{std::move(core)}
-, m_brewTimer{std::move(brewTimer)}
+, m_sampler{std::move(sampler)}
 , m_profilesRepository{std::move(profilesRepository)}
 , m_historyRepository{std::move(historyRepository)}
 {
@@ -181,17 +177,42 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::startBrew(
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_dispatcher->startBrew(makeVoidCallback(reactor));
+  m_dispatcher->startBrew([reactor](std::future<void> result) {
+    try {
+      result.get();
+      reactor->Finish(grpc::Status::OK);
+    }
+    catch (const BrewStartRejected& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::ABORTED, error.what()});
+    }
+  });
   return reactor;
 }
 
-grpc::ServerUnaryReactor* OpenpressodServiceImpl::stopBrew(
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::startFlush(
   grpc::CallbackServerContext* context,
   [[maybe_unused]] const google::protobuf::Empty* request,
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_dispatcher->stopBrew(makeVoidCallback(reactor));
+  m_dispatcher->startFlush([reactor](std::future<void> result) {
+    try {
+      result.get();
+      reactor->Finish(grpc::Status::OK);
+    }
+    catch (const BrewStartRejected& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::ABORTED, error.what()});
+    }
+  });
+  return reactor;
+}
+
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::stop(grpc::CallbackServerContext* context,
+                                                       [[maybe_unused]] const google::protobuf::Empty* request,
+                                                       [[maybe_unused]] google::protobuf::Empty* response)
+{
+  auto* reactor = context->DefaultReactor();
+  m_dispatcher->stop(makeVoidCallback(reactor));
   return reactor;
 }
 
@@ -252,26 +273,16 @@ grpc::ServerWriteReactor<Event>* OpenpressodServiceImpl::events(
 }
 
 grpc::ServerWriteReactor<Metrics>* OpenpressodServiceImpl::metrics(
-  [[maybe_unused]] grpc::CallbackServerContext* context, const MetricsRequest* request)
+  [[maybe_unused]] grpc::CallbackServerContext* context,
+  [[maybe_unused]] const google::protobuf::Empty* request)
 {
-  auto updateRate = std::chrono::seconds{request->updaterate().seconds()} +
-                    std::chrono::nanoseconds{request->updaterate().nanos()};
-
-  try {
-    auto reactor =
-      std::make_unique<MetricsStreamReactor>(m_core, m_brewTimer, updateRate, request->pidsource());
-    return reactor.release();
-  }
-  catch (const std::runtime_error& e) {
-    spdlog::error(e.what());
-    return nullptr;
-  }
+  return std::make_unique<MetricsStreamReactor>(*m_sampler).release();
 }
 
 grpc::ServerWriteReactor<BrewHistoryStream>* OpenpressodServiceImpl::getBrewHistoryEntry(
   [[maybe_unused]] grpc::CallbackServerContext* context, const PersistentId* request)
 {
-  auto reactor = std::make_unique<BrewHistoryStreamReactor>(m_brewHistoryManager.get(), request->id());
+  auto reactor = std::make_shared<BrewHistoryStreamReactor>(m_brewHistoryManager.get(), request->id());
   auto* raw = reactor.get();
   m_brewHistoryManager->addStreamReactor(std::move(reactor));
   return raw;
@@ -297,9 +308,10 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::addPersistentBrewProfile(
   grpc::CallbackServerContext* context, const BrewProfile* request, PersistentId* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_profilesRepository->create(*request, [reactor, response](std::future<DatabaseId> result) {
+  m_profilesRepository->create(*request, [this, reactor, response](std::future<DatabaseId> result) {
     try {
       response->set_id(result.get());
+      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -315,9 +327,10 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::updatePersistentBrewProfile(
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_profilesRepository->update(request->id(), request->profile(), [reactor](std::future<void> result) {
+  m_profilesRepository->update(request->id(), request->profile(), [this, reactor](std::future<void> result) {
     try {
       result.get();
+      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -327,15 +340,20 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::updatePersistentBrewProfile(
   return reactor;
 }
 
-grpc::ServerUnaryReactor* OpenpressodServiceImpl::deletePersistentBrewProfile(
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::deletePersistentBrewProfiles(
   grpc::CallbackServerContext* context,
-  const PersistentId* request,
+  const PersistentIdList* request,
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_profilesRepository->erase(request->id(), [reactor](std::future<void> result) {
+  if (request->id().empty()) {
+    reactor->Finish(grpc::Status::OK);
+    return reactor;
+  }
+  m_profilesRepository->erase(*request, [this, reactor](std::future<void> result) {
     try {
       result.get();
+      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -357,6 +375,9 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::findPersistentBrewProfiles(
     catch (const std::system_error& error) {
       reactor->Finish(dbError(error));
     }
+    catch (const std::invalid_argument& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::INVALID_ARGUMENT, error.what()});
+    }
   });
   return reactor;
 }
@@ -374,19 +395,27 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::findBrewHistory(grpc::Callback
     catch (const std::system_error& error) {
       reactor->Finish(dbError(error));
     }
+    catch (const std::invalid_argument& error) {
+      reactor->Finish(grpc::Status{grpc::StatusCode::INVALID_ARGUMENT, error.what()});
+    }
   });
   return reactor;
 }
 
-grpc::ServerUnaryReactor* OpenpressodServiceImpl::removeBrewHistoryEntry(
+grpc::ServerUnaryReactor* OpenpressodServiceImpl::removeBrewHistoryEntries(
   grpc::CallbackServerContext* context,
-  const PersistentId* request,
+  const PersistentIdList* request,
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_historyRepository->erase(request->id(), [reactor](std::future<void> result) {
+  if (request->id().empty()) {
+    reactor->Finish(grpc::Status::OK);
+    return reactor;
+  }
+  m_historyRepository->erase(*request, [this, reactor](std::future<void> result) {
     try {
       result.get();
+      m_dispatcher->notifyBrewHistoryChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {

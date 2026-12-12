@@ -5,15 +5,28 @@
 #include "database/database_id.hpp"
 #include "schema.hpp"
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 namespace openpressod::db::brew_history
 {
 
 class BrewHistoryRepository {
+  struct HistorySummary {
+    DatabaseId id = 0;
+    int64_t startTime = 0;
+    int64_t samplingInterval = 0;
+    std::string profileName;
+    int64_t sampleCount = 0;
+    int64_t duration = 0;
+    int32_t finalWeight = 0;
+  };
+
 public:
   explicit BrewHistoryRepository(std::string path);
   BrewHistoryRepository(BrewHistoryRepository&&) = delete;
@@ -26,12 +39,23 @@ public:
   DatabaseId createEmptyEntry();
   void completeEntry(DatabaseId id, const CompletedBrewHistoryEntry& entry);
   CompletedBrewHistoryEntry get(DatabaseId id);
-  void erase(DatabaseId id);
+  void erase(const PersistentIdList& ids);
   void discardIncomplete();
   void discardIncomplete(DatabaseId id);
   BrewHistorySearchResult find(const FindBrewHistory& query);
 
 private:
+  static auto searchFilters(const FindBrewHistory& query);
+  std::vector<HistorySummary> selectSearchRows(const FindBrewHistory& query, std::string& nextCursor);
+  template <typename Column, typename Key>
+  std::vector<HistorySummary> selectSearchRowsBy(const FindBrewHistory& query,
+                                                 const Column& column,
+                                                 Key HistorySummary::* key,
+                                                 std::string& nextCursor);
+  template <typename Filters, typename Order>
+  std::vector<HistorySummary> selectSearchSummaries(const Filters& filters, const Order& order, uint64_t maxRows);
+  static void toSearchEntry(const HistorySummary& row, BrewHistoryEntry& entry);
+
   DatabaseId saveProfile(const BrewProfile& profile);
   BrewProfile loadProfile(DatabaseId id);
   void saveSteps(DatabaseId id, const BrewProfile& profile);

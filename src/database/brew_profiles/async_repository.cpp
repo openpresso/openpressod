@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 using namespace openpressod::db::brew_profiles;
 
@@ -31,9 +32,9 @@ std::future<openpressod::PersistentBrewProfile> AsyncBrewProfilesRepository::get
   return m_executor.executeWithFuture(&BrewProfilesRepository::get, &m_repository, id);
 }
 
-std::future<void> AsyncBrewProfilesRepository::erase(DatabaseId id)
+std::future<void> AsyncBrewProfilesRepository::erase(PersistentIdList ids)
 {
-  return m_executor.executeWithFuture(&BrewProfilesRepository::erase, &m_repository, id);
+  return m_executor.executeWithFuture(&BrewProfilesRepository::erase, &m_repository, std::move(ids));
 }
 
 std::future<openpressod::PersistentBrewProfile> AsyncBrewProfilesRepository::find(BrewProfile profile)

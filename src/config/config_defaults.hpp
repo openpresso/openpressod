@@ -34,7 +34,6 @@ static constexpr auto DEFAULT_CONSOLE_LOG_OUTPUT_PATTERN = "[%Y-%m-%d %H:%M:%S.%
 static constexpr auto DEFAULT_CONSOLE_LOG_LEVEL = spdlog::level::info;
 
 static constexpr bool DEFAULT_WATCHDOG_ENABLE = true;
-static constexpr bool DEFAULT_PID_STATE_MONITORING_ENABLE = false;
 
 static constexpr bool DEFAULT_POWER_BUTTON_BISTABLE = false;
 static constexpr bool DEFAULT_BREW_BUTTON_BISTABLE = true;
@@ -48,13 +47,14 @@ static constexpr auto DEFAULT_BUTTON_DEBOUNCE_PERIOD = 10ms;       // NOLINT(mis
 static constexpr auto DEFAULT_HEATER_READY_HYSTERESIS_PERIOD = 5s; // NOLINT(misc-include-cleaner)
 static constexpr auto DEFAULT_TEMPERATURE_D_FILTER_SMOOTHING_PERIOD = 750ms; // NOLINT(misc-include-cleaner)
 static constexpr auto DEFAULT_WEIGHT_D_FILTER_SMOOTHING_PERIOD = 600ms; // NOLINT(misc-include-cleaner)
-static constexpr auto DEFAULT_WATCHDOG_TIMEOUT = 1s;                // NOLINT(misc-include-cleaner)
-static constexpr auto DEFAULT_BREW_HISTORY_SAMPLING_PERIOD = 100ms; // NOLINT(misc-include-cleaner)
+static constexpr auto DEFAULT_WATCHDOG_TIMEOUT = 1s;             // NOLINT(misc-include-cleaner)
+static constexpr auto DEFAULT_METRICS_SAMPLING_INTERVAL = 100ms; // NOLINT(misc-include-cleaner)
 
 static constexpr libopenpresso::i2c_dev_addr_t DEFAULT_ADS1115_ADDR = 0x48;
 static constexpr libopenpresso::i2c_dev_addr_t DEFAULT_NAU7802_ADDR = 0x2a;
 
 static constexpr libopenpresso::millibars_t DEFAULT_BREW_PRESSURE = 9'000;
+static constexpr libopenpresso::millibars_t DEFAULT_FLUSH_PRESSURE = 12'000;
 static constexpr libopenpresso::millidegrees_t DEFAULT_BREW_TEMPERATURE = 95'000;
 static constexpr libopenpresso::millidegrees_t DEFAULT_BREW_TEMPERATURE_WINDOW = 500;
 static constexpr libopenpresso::millidegrees_t DEFAULT_STEAM_TEMPERATURE = 155'000;

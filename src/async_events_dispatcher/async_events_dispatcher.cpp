@@ -1,19 +1,22 @@
 #include "async_events_dispatcher.hpp"
 
 #include "brew_history/brew_history_manager.hpp"
-#include "database/brew_history/async_repository.hpp" // IWYU pragma: keep
+#include "metrics/metrics_sampler.hpp"
 #include "service/events_stream_reactor.hpp"
 #include "state_manager/brew_profile_manager.hpp"
-#include "state_manager/brew_timer.hpp"
 #include "state_manager/state_manager.hpp"
 #include "state_manager/user_settings_manager.hpp"
 #include "utils/lambda_overload.hpp"
 
+#include <cstdint>
+#include <future>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <variant>
 
 #include <openpresso_proto/brew_profile.pb.h>
+#include <openpresso_proto/events.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
 #include <spdlog/spdlog.h>
 
@@ -22,19 +25,15 @@ using namespace openpressod;
 AsyncEventDispatcher::AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
                                            std::unique_ptr<BrewProfileManager> brewProfileManager,
                                            std::unique_ptr<UserSettingsManager> userSettingsManager,
-                                           std::shared_ptr<BrewTimer> brewTimer,
-                                           std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-                                           std::shared_ptr<HistoryRepository> repository)
+                                           std::shared_ptr<MetricsSampler> sampler,
+                                           std::shared_ptr<BrewHistoryManager> brewHistoryManager)
 : m_stateManager{std::move(stateManager)}
 , m_brewProfileManager{std::move(brewProfileManager)}
 , m_userSettings{std::move(userSettingsManager)}
-, m_brewHistoryManager(std::move(brewHistoryManager))
-, m_historyRepository{std::move(repository)}
-, m_brewCallback{
-    m_stateManager->registerBrewProfilerCallback([this](auto cbData) { brewCallback(cbData); }),
-  }
-, m_brewTimer{std::move(brewTimer)}
+, m_brewHistoryManager{std::move(brewHistoryManager)}
+, m_sampler{std::move(sampler)}
 {
+  m_stateManager->registerBrewProfilerCallback([this](auto cbData) { brewCallback(cbData); });
   m_stateManager->setHeatingStatusChangeCallback([this](auto status) {
     m_executor.executeDiscardResult(&AsyncEventDispatcher::notifyHeatingStatusChange, this, status);
   });
@@ -43,18 +42,7 @@ AsyncEventDispatcher::AsyncEventDispatcher(std::unique_ptr<StateManager> stateMa
 
 AsyncEventDispatcher::~AsyncEventDispatcher()
 {
-  m_executor
-    .executeWithFuture([this] {
-      if (m_stateManager->getBrewState()) {
-        m_brewHistoryManager->stopBrew();
-        m_stateManager->stopBrew();
-      }
-      m_stateManager->unregisterBrewProfileCallback(m_brewCallback);
-      if (m_stateManager->getPowerState()) {
-        m_stateManager->setPowerState(false);
-      }
-    })
-    .get();
+  m_executor.executeWithFuture(&AsyncEventDispatcher::doSetPowerState, this, false).get();
 }
 
 void AsyncEventDispatcher::togglePowerState()
@@ -70,8 +58,8 @@ void AsyncEventDispatcher::setPowerState(bool state)
 void AsyncEventDispatcher::toggleBrew()
 {
   m_executor.executeDiscardResult([this] {
-    if (m_stateManager->getBrewState()) {
-      doStopBrew();
+    if (m_stateManager->getBrewStatus() != BrewStatus::BrewStatus_DISABLED) {
+      doStop();
     }
     else {
       doStartBrew();
@@ -86,7 +74,7 @@ void AsyncEventDispatcher::startBrew()
 
 void AsyncEventDispatcher::stopBrew()
 {
-  m_executor.executeDiscardResult(&AsyncEventDispatcher::doStopBrew, this);
+  m_executor.executeDiscardResult(&AsyncEventDispatcher::doStop, this);
 }
 
 void AsyncEventDispatcher::toggleSteamModeState()
@@ -111,8 +99,11 @@ void AsyncEventDispatcher::addEventsStreamReactor(std::unique_ptr<EventsStreamRe
 
 void AsyncEventDispatcher::doSetPowerState(bool state)
 {
-  if (!state && m_stateManager->getBrewState()) {
-    m_brewHistoryManager->stopBrew();
+  if (state == m_stateManager->getPowerState()) {
+    return;
+  }
+  if (!state) {
+    doStop();
   }
   m_stateManager->setPowerState(state);
   PowerState stateChange;
@@ -124,42 +115,88 @@ void AsyncEventDispatcher::doSetPowerState(bool state)
 
 void AsyncEventDispatcher::doStartBrew()
 {
-  if (m_stateManager->getBrewState()) {
-    return;
-  }
-
-  auto brewId = m_historyRepository->createEmptyEntry().get();
-
-  m_brewHistoryManager->prepareForBrew();
   m_stateManager->startBrew();
-  m_brewId = brewId;
-  m_brewHistoryManager->startBrew(brewId, m_brewProfileManager->getProfile());
+  m_brewId = m_brewHistoryManager->startBrew(m_brewProfileManager->getProfile());
 
   BrewState stateChange;
-  stateChange.set_isactive(true);
-  stateChange.set_brewid(brewId);
+  stateChange.set_status(BrewStatus::BrewStatus_Brewing);
+  stateChange.set_brewid(m_brewId.value());
 
   for (auto&& sink : m_eventsSinks) {
     sink->notifyChanged(stateChange);
   }
 }
 
-void AsyncEventDispatcher::doStopBrew()
+void AsyncEventDispatcher::doStartFlush()
 {
-  m_brewHistoryManager->stopBrew();
+  m_stateManager->startFlush();
+  m_brewId.reset();
 
-  if (!m_stateManager->getBrewState()) {
+  BrewState stateChange;
+  stateChange.set_status(BrewStatus::BrewStatus_Flushing);
+
+  for (auto&& sink : m_eventsSinks) {
+    sink->notifyChanged(stateChange);
+  }
+}
+
+void AsyncEventDispatcher::doStop()
+{
+  auto status = m_stateManager->getBrewStatus();
+  if (status == BrewStatus::BrewStatus_DISABLED) {
     return;
   }
-  m_stateManager->stopBrew();
+
+  m_stateManager->stop();
+
+  if (status == BrewStatus::BrewStatus_Flushing) {
+    BrewState state;
+    state.set_status(BrewStatus::BrewStatus_DISABLED);
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(state);
+    }
+  }
+}
+
+void AsyncEventDispatcher::profilerStopCallback()
+{
+  m_stateManager->profilerStopReceived();
+
+  if (m_stateManager->getBrewStatus() == BrewStatus::BrewStatus_Brewing) {
+    m_stateManager->stop();
+  }
 
   BrewState state;
-  state.set_isactive(false);
+  state.set_status(BrewStatus::BrewStatus_DISABLED);
   state.set_brewid(m_brewId.value());
-
   for (auto&& sink : m_eventsSinks) {
     sink->notifyChanged(state);
   }
+
+  m_brewHistoryManager->stopBrew();
+  notifyBrewHistoryChanged();
+}
+
+void AsyncEventDispatcher::notifyPersistentProfilesChanged()
+{
+  m_executor.executeDiscardResult([this] {
+    Event event;
+    event.mutable_persistentprofileschanged();
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(event);
+    }
+  });
+}
+
+void AsyncEventDispatcher::notifyBrewHistoryChanged()
+{
+  m_executor.executeDiscardResult([this] {
+    Event event;
+    event.mutable_brewhistorychanged();
+    for (auto&& sink : m_eventsSinks) {
+      sink->notifyChanged(event);
+    }
+  });
 }
 
 void AsyncEventDispatcher::notifyHeatingStatusChange(HeatingStatus status)
@@ -191,7 +228,7 @@ void AsyncEventDispatcher::sendInitialState(const std::unique_ptr<EventsStreamRe
 
   {
     BrewState state;
-    state.set_isactive(m_stateManager->getBrewState());
+    state.set_status(m_stateManager->getBrewStatus());
     if (m_brewId.has_value()) {
       state.set_brewid(m_brewId.value());
     }
@@ -244,15 +281,12 @@ void AsyncEventDispatcher::brewCallback(std::variant<step_index_t, stopped_flag_
 {
   auto visitor = overload{
     [this](step_index_t step) {
-      m_brewHistoryManager->setCurrentStep(step);
-      if (step == 0) {
-        m_brewTimer->start();
-      }
+      m_sampler->setCurrentStep(static_cast<int64_t>(step));
       m_executor.executeDiscardResult(&AsyncEventDispatcher::doNotifyBrewStepChange, this, step);
     },
     [this](stopped_flag_t) {
-      m_brewTimer->stop();
-      m_executor.executeDiscardResult(&AsyncEventDispatcher::doStopBrew, this);
+      m_sampler->setCurrentStep(MetricsSampler::NO_BREW_STEP);
+      m_executor.executeDiscardResult(&AsyncEventDispatcher::profilerStopCallback, this);
     },
   };
 

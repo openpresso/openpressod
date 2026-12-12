@@ -15,6 +15,7 @@
 
 #include <google/protobuf/util/time_util.h>
 #include <gtest/gtest.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 using namespace openpressod;
 using namespace openpressod::db::brew_history;
@@ -52,6 +53,13 @@ CompletedBrewHistoryEntry makeEntry(std::chrono::nanoseconds start = 100s + 123m
     .profile = std::move(profile),
     .samples = {{8'500, -200, -300, 2}, {9'000, 36'000, 2'100, 0}, {7'000, 40'000, 100, 1}},
   };
+}
+
+PersistentIdList idList(DatabaseId id)
+{
+  PersistentIdList ids;
+  ids.add_id(id);
+  return ids;
 }
 
 std::vector<DatabaseId> ids(const BrewHistorySearchResult& result)
@@ -149,6 +157,8 @@ TEST_F(BrewHistoryRepositoryTest, FreshDatabaseUsesHistoryEntryAndSampleSchema)
       nullptr));
   EXPECT_EQ((std::vector<std::string>{"brew_history_entries",
                                       "brew_history_entry_samples",
+                                      "ix_brew_history_entries_duration",
+                                      "ix_brew_history_entries_final_weight",
                                       "ix_brew_history_entries_profile",
                                       "ix_brew_history_entries_start"}),
             names);
@@ -159,7 +169,7 @@ TEST_F(BrewHistoryRepositoryTest, EmptyDatabaseAndMissingIds)
   EXPECT_TRUE(repository->find(FindBrewHistory{}).entries().empty());
   EXPECT_THROW(repository->get(42), std::system_error);
   EXPECT_THROW(repository->completeEntry(42, makeEntry()), std::system_error);
-  EXPECT_THROW(repository->erase(42), std::system_error);
+  EXPECT_THROW(repository->erase(idList(42)), std::system_error);
   EXPECT_THROW(repository->discardIncomplete(42), std::system_error);
   EXPECT_NO_THROW(repository->discardIncomplete());
   expectCounts(0, 0, 0, 0);
@@ -183,7 +193,7 @@ TEST_F(BrewHistoryRepositoryTest, EmptyEntriesReservePersistentIdsWithoutCreatin
   repository->discardIncomplete(second);
   expectCounts(1, 1, 3, 3);
   EXPECT_THROW(repository->completeEntry(second, makeEntry()), std::system_error);
-  repository->erase(first);
+  repository->erase(idList(first));
   const auto empty = repository->createEmptyEntry();
   repository->discardIncomplete(empty);
   expectCounts(0, 0, 0, 0);
@@ -194,14 +204,14 @@ TEST_F(BrewHistoryRepositoryTest, ErasePreservesIncompleteEntriesAndTheyCanStill
   const auto incomplete = repository->createEmptyEntry();
   const auto complete = createEntry(makeEntry());
 
-  EXPECT_THROW(repository->erase(incomplete), std::system_error);
+  EXPECT_THROW(repository->erase(idList(incomplete)), std::system_error);
   expectCounts(2, 1, 3, 3);
   EXPECT_THROW(repository->get(incomplete), std::system_error);
   EXPECT_EQ((std::vector<DatabaseId>{complete}), ids(repository->find(FindBrewHistory{})));
 
   repository->completeEntry(incomplete, makeEntry());
   expectEntry(makeEntry(), repository->get(incomplete));
-  repository->erase(incomplete);
+  repository->erase(idList(incomplete));
   expectCounts(1, 1, 3, 3);
 }
 
@@ -275,32 +285,29 @@ TEST_F(BrewHistoryRepositoryTest, CompletingAnAlreadyCompletedEntryLeavesHistory
   expectCounts(2, 1, 6, 3);
 }
 
-TEST_F(BrewHistoryRepositoryTest, RoundTripsAllFieldsAndFindReturnsCompleteEntries)
+TEST_F(BrewHistoryRepositoryTest, RoundTripsAllFieldsAndFindReturnsSummaries)
 {
   const auto profile = makeProfile("Café 'special' ☕");
-  const auto entry = makeEntry(100s + 123ms, profile);
+  auto entry = makeEntry(100s + 123ms, profile);
+  entry.samples.back().weight = -17;
   const auto id = createEntry(entry);
   const auto storedEntry = repository->get(id);
   EXPECT_GT(id, 0U);
   expectEntry(entry, storedEntry);
+  const auto row = makeStorage(path).get<BrewHistoryEntryRow>(id);
+  EXPECT_EQ(entry.samples.back().weight, row.finalWeight);
 
   const auto result = repository->find(FindBrewHistory{});
   ASSERT_EQ(1, result.entries_size());
   const auto& found = result.entries(0);
   EXPECT_EQ(id, found.id());
-  EXPECT_EQ(profile.SerializeAsString(), found.profile().SerializeAsString());
+  EXPECT_EQ(profile.name(), found.profilename());
   EXPECT_EQ(100, found.startpoint().seconds());
   EXPECT_EQ(123'000'000, found.startpoint().nanos());
   EXPECT_EQ(0, found.samplinginterval().seconds());
   EXPECT_EQ(10'000'000, found.samplinginterval().nanos());
-  ASSERT_EQ(entry.samples.size(), found.samples_size());
-  for (size_t i = 0; i < entry.samples.size(); ++i) {
-    const auto& sample = found.samples(static_cast<int>(i));
-    EXPECT_EQ(entry.samples[i].pressure, sample.pressure());
-    EXPECT_EQ(entry.samples[i].weight, sample.weight());
-    EXPECT_EQ(entry.samples[i].flowRate, sample.flowrate());
-    EXPECT_EQ(entry.samples[i].step, sample.stepindex());
-  }
+  EXPECT_EQ(entry.samples.size(), found.samples());
+  EXPECT_EQ(entry.samples.back().weight, found.weight());
 }
 
 TEST_F(BrewHistoryRepositoryTest, StoresTimesInMillisecondsAndTruncatesSubmillisecondPrecision)
@@ -312,6 +319,8 @@ TEST_F(BrewHistoryRepositoryTest, StoresTimesInMillisecondsAndTruncatesSubmillis
   const auto row = storage.get<BrewHistoryEntryRow>(id);
   EXPECT_EQ(100'123, row.startTime);
   EXPECT_EQ(10, row.samplingInterval);
+  EXPECT_EQ(3, row.sampleCount);
+  EXPECT_EQ((std::vector<int64_t>{30}), storage.select(brewDuration()));
   expectEntry(makeEntry(), repository->get(id));
   const auto result = repository->find(FindBrewHistory{});
   ASSERT_EQ(1, result.entries_size());
@@ -326,6 +335,9 @@ TEST_F(BrewHistoryRepositoryTest, EmptyEntriesAndAbsentAndDefaultConditionsRemai
   entry.profile.add_steps();
   entry.samples.clear();
   const auto absent = createEntry(entry);
+  const auto row = makeStorage(path).get<BrewHistoryEntryRow>(absent);
+  EXPECT_EQ(0, row.sampleCount);
+  EXPECT_EQ(0, row.finalWeight);
   EXPECT_EQ(entry.profile.SerializeAsString(), repository->get(absent).profile.SerializeAsString());
   EXPECT_TRUE(repository->get(absent).samples.empty());
   entry.profile.mutable_stopcondition();
@@ -350,15 +362,15 @@ TEST_F(BrewHistoryRepositoryTest, ReusesProfilesUntilLastReferenceIsDeleted)
   auto storage = makeStorage(path);
   const auto profileId = storage.get<BrewHistoryEntryRow>(first).profileId;
   EXPECT_EQ(profileId, storage.get<BrewHistoryEntryRow>(second).profileId);
-  repository->erase(first);
+  repository->erase(idList(first));
   expectCounts(2, 2, 6, 6);
   EXPECT_THROW(repository->get(first), std::system_error);
   EXPECT_EQ(profile.SerializeAsString(), repository->get(second).profile.SerializeAsString());
-  repository->erase(second);
+  repository->erase(idList(second));
   expectCounts(1, 1, 3, 3);
   EXPECT_FALSE(storage.get_optional<HistoricalProfileRow>(profileId.value()));
   EXPECT_EQ("Other", repository->get(other).profile.name());
-  EXPECT_THROW(repository->erase(second), std::system_error);
+  EXPECT_THROW(repository->erase(idList(second)), std::system_error);
   const auto recreated = createEntry(makeEntry(100s + 123ms, profile));
   EXPECT_NE(profileId, storage.get<BrewHistoryEntryRow>(recreated).profileId);
   expectCounts(2, 2, 6, 6);
@@ -424,6 +436,8 @@ TEST_F(BrewHistoryRepositoryTest, FailedCompletionRollsBackAllNewRowsAndCanBeRet
     EXPECT_FALSE(row.profileId.has_value());
     EXPECT_EQ(0, row.startTime);
     EXPECT_EQ(0, row.samplingInterval);
+    EXPECT_EQ(0, row.sampleCount);
+    EXPECT_EQ(0, row.finalWeight);
     EXPECT_THROW(repository->get(pending), std::system_error);
   }
   EXPECT_EQ((std::vector<DatabaseId>{id}), ids(repository->find(FindBrewHistory{})));
@@ -441,11 +455,11 @@ TEST_F(BrewHistoryRepositoryTest, FailedProfileCleanupRestoresEntryAndSamples)
   const auto id = createEntry(makeEntry());
   sql("CREATE TRIGGER fail_cleanup BEFORE DELETE ON profiles "
       "BEGIN SELECT RAISE(ABORT, 'injected cleanup failure'); END");
-  EXPECT_THROW(repository->erase(id), std::system_error);
+  EXPECT_THROW(repository->erase(idList(id)), std::system_error);
   expectCounts(1, 1, 3, 3);
   expectEntry(makeEntry(), repository->get(id));
   sql("DROP TRIGGER fail_cleanup");
-  repository->erase(id);
+  repository->erase(idList(id));
   expectCounts(0, 0, 0, 0);
 }
 
@@ -453,7 +467,7 @@ TEST_F(BrewHistoryRepositoryTest, ReopeningPreservesEntriesAndProfileReferences)
 {
   const auto first = createEntry(makeEntry());
   const auto second = createEntry(makeEntry(200s));
-  repository->erase(first);
+  repository->erase(idList(first));
   const auto expected = repository->find(FindBrewHistory{});
   repository.reset();
   repository = std::make_unique<BrewHistoryRepository>(path);
@@ -464,7 +478,7 @@ TEST_F(BrewHistoryRepositoryTest, ReopeningPreservesEntriesAndProfileReferences)
   expectCounts(2, 1, 6, 3);
 }
 
-TEST_F(BrewHistoryRepositoryTest, PaginationUsesIdOrderAndZeroLimitMeansUnlimited)
+TEST_F(BrewHistoryRepositoryTest, PaginationUsesIdOrder)
 {
   repository->createEmptyEntry();
   const auto first = createEntry(makeEntry(300s));
@@ -473,12 +487,45 @@ TEST_F(BrewHistoryRepositoryTest, PaginationUsesIdOrderAndZeroLimitMeansUnlimite
   const auto third = createEntry(makeEntry(200s));
   FindBrewHistory query;
   EXPECT_EQ((std::vector<DatabaseId>{first, second, third}), ids(repository->find(query)));
-  query.set_offset(1);
+  query.set_limit(1);
+  const auto page = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{first}), ids(page));
+  ASSERT_FALSE(page.nextpagecursor().empty());
+  query.set_cursor(page.nextpagecursor());
+  query.set_limit(0);
   EXPECT_EQ((std::vector<DatabaseId>{second, third}), ids(repository->find(query)));
   query.set_limit(1);
-  EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(query)));
-  query.set_offset(3);
-  EXPECT_TRUE(ids(repository->find(query)).empty());
+  const auto next = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{second}), ids(next));
+  ASSERT_FALSE(next.nextpagecursor().empty());
+  query.set_cursor(next.nextpagecursor());
+  const auto last = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{third}), ids(last));
+  EXPECT_TRUE(last.nextpagecursor().empty());
+}
+
+TEST_F(BrewHistoryRepositoryTest, PaginationCapsDefaultAndOversizedLimitsAt100)
+{
+  constexpr auto pageSize = 100;
+  auto entry = makeEntry();
+  entry.samples.clear();
+  std::vector<DatabaseId> firstPageIds;
+  for (int i = 0; i < pageSize; ++i) {
+    firstPageIds.push_back(createEntry(entry));
+  }
+  const auto remainingId = createEntry(entry);
+  for (const auto requestedLimit : {uint64_t{0}, std::numeric_limits<uint64_t>::max()}) {
+    FindBrewHistory query;
+    query.set_limit(requestedLimit);
+    const auto firstPage = repository->find(query);
+    EXPECT_EQ(firstPageIds, ids(firstPage));
+    ASSERT_FALSE(firstPage.nextpagecursor().empty());
+
+    query.set_cursor(firstPage.nextpagecursor());
+    const auto lastPage = repository->find(query);
+    EXPECT_EQ(std::vector{remainingId}, ids(lastPage));
+    EXPECT_TRUE(lastPage.nextpagecursor().empty());
+  }
 }
 
 TEST_F(BrewHistoryRepositoryTest, ProfileFiltersApplyBeforePagination)
@@ -496,9 +543,9 @@ TEST_F(BrewHistoryRepositoryTest, ProfileFiltersApplyBeforePagination)
   query.set_profilenamepattern("espresso%");
   EXPECT_EQ((std::vector<DatabaseId>{first, second, third}), ids(repository->find(query)));
   query.set_limit(1);
-  query.set_offset(1);
+  query.set_cursor(repository->find(query).nextpagecursor());
   EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(query)));
-  query.set_offset(0);
+  query.clear_cursor();
   query.set_limit(0);
   query.set_profilenamepattern("");
   EXPECT_TRUE(ids(repository->find(query)).empty());
@@ -562,9 +609,9 @@ TEST_F(BrewHistoryRepositoryTest, PreservesEntryAndHistoricalProfileIdsAbove32Bi
   expectEntry(makeEntry(), repository->get(first));
   EXPECT_EQ(makeProfile().SerializeAsString(), repository->get(first).profile.SerializeAsString());
   EXPECT_EQ((std::vector<DatabaseId>{first, second}), ids(repository->find(FindBrewHistory{})));
-  repository->erase(first);
+  repository->erase(idList(first));
   expectCounts(1, 1, 3, 3);
-  repository->erase(second);
+  repository->erase(idList(second));
   expectCounts(0, 0, 0, 0);
 }
 
