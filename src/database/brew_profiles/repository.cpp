@@ -144,6 +144,7 @@ openpressod::BrewProfilesSearchResult BrewProfilesRepository::find(const FindBre
     profile->set_generation(m_generation.value());
     loadSteps(row.id, *profile->mutable_profile());
   }
+  result.set_generation(m_generation.value());
 
   return result;
 }
