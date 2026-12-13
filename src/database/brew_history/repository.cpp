@@ -4,12 +4,14 @@
 #include "database/brew_profile_fingerprint.hpp"
 #include "database/database_id.hpp"
 #include "database/pagination.hpp"
+#include "database/state_versioning.hpp"
 #include "database/steps_schema.hpp"
 #include "schema.hpp"
 #include "service/protobuf_helpers.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -48,7 +50,8 @@ openpressod::DatabaseId BrewHistoryRepository::createEmptyEntry()
   return row.id;
 }
 
-void BrewHistoryRepository::completeEntry(DatabaseId id, const CompletedBrewHistoryEntry& entry)
+openpressod::db::Generation BrewHistoryRepository::completeEntry(DatabaseId id,
+                                                                 const CompletedBrewHistoryEntry& entry)
 {
   auto transaction = m_storage.immediate_transaction_guard();
 
@@ -67,6 +70,7 @@ void BrewHistoryRepository::completeEntry(DatabaseId id, const CompletedBrewHist
   saveSamples(id, entry);
 
   transaction.commit();
+  return m_generation.advance();
 }
 
 openpressod::CompletedBrewHistoryEntry BrewHistoryRepository::get(DatabaseId id)
@@ -78,6 +82,7 @@ openpressod::CompletedBrewHistoryEntry BrewHistoryRepository::get(DatabaseId id)
     throw std::system_error{sqlite_orm::orm_error_code::not_found};
   }
   auto result = loadEntry(row);
+  result.generation = m_generation.value();
 
   transaction.commit();
   return result;
@@ -100,6 +105,9 @@ void BrewHistoryRepository::erase(const PersistentIdList& ids)
     }
   }
   transaction.commit();
+  if (!uniqueIds.empty()) {
+    m_generation.advance();
+  }
 }
 
 void BrewHistoryRepository::discardIncomplete()
@@ -130,6 +138,7 @@ openpressod::BrewHistorySearchResult BrewHistoryRepository::find(const FindBrewH
 
   auto transaction = m_storage.deferred_transaction_guard();
   BrewHistorySearchResult result;
+  result.set_generation(m_generation.value());
   const auto rows = selectSearchRows(query, *result.mutable_nextpagecursor());
 
   for (const auto& row : rows) {
@@ -359,4 +368,9 @@ openpressod::CompletedBrewHistoryEntry BrewHistoryRepository::loadEntry(const Br
     });
   }
   return entry;
+}
+
+void BrewHistoryRepository::setGenerationChangeCallback(std::function<void(Generation)> callback)
+{
+  m_generation.setCallback(std::move(callback));
 }

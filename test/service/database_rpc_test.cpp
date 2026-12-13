@@ -63,6 +63,10 @@ TEST_F(DatabaseRpcTest, BrewAndFlushPublishTheSameStateToQueriesAndSubscribers)
   };
 
   expectState(BrewStatus_DISABLED, std::nullopt);
+  do {
+    ASSERT_TRUE(events->Read(&event));
+  } while (!event.has_brewhistorychanged());
+  EXPECT_EQ(0U, event.brewhistorychanged().generation());
   ASSERT_TRUE(setPower(true).ok());
   ASSERT_TRUE(startBrew().ok());
   const auto firstId = getBrewState().brewid();
@@ -91,6 +95,10 @@ TEST_F(DatabaseRpcTest, BrewAndFlushPublishTheSameStateToQueriesAndSubscribers)
   } while (!event.has_brewstate());
   EXPECT_EQ(BrewStatus_DISABLED, event.brewstate().status());
   EXPECT_FALSE(event.brewstate().has_brewid());
+  do {
+    ASSERT_TRUE(late->Read(&event));
+  } while (!event.has_brewhistorychanged());
+  EXPECT_EQ(1U, event.brewhistorychanged().generation());
   lateContext.TryCancel();
   late->Finish();
 
@@ -175,6 +183,7 @@ TEST_F(DatabaseRpcTest, JoinsProfilerThroughStoppedCallbackBeforeStartingAnother
   testing::Mock::VerifyAndClearExpectations(profiler.get());
   ASSERT_TRUE(stopBrew().ok());
   ASSERT_EQ(BrewStatus_DISABLED, getBrewState().status());
+  ASSERT_TRUE(readEntry(state.brewid()).first.ok());
   EXPECT_FALSE(history->get(firstId).get().samples.empty());
   EXPECT_TRUE(history->get(state.brewid()).get().samples.empty());
 }
@@ -215,7 +224,7 @@ TEST_F(DatabaseRpcTest, BrewHistoryCompletionFailureTerminates)
     {
       startBrew();
       stopBrew();
-      getBrewState(); // Queued behind the profiler stop callback.
+      readEntry(getBrewState().brewid()); // Wait for the asynchronous completion attempt.
     },
     "brew history save failed");
 }
@@ -365,7 +374,7 @@ TEST_F(DatabaseRpcTest, DuplicateNamesAndProfilesReturnAlreadyExistsAndPreserveD
 {
   const auto profile = makeProfile();
   const auto id = createProfile(profile);
-  const auto original = getProfile(id);
+  auto original = getProfile(id);
   PersistentId response;
   auto status = rpc(&OpenpressoDaemon::Stub::addPersistentBrewProfile, profile, response);
   EXPECT_EQ(grpc::StatusCode::ALREADY_EXISTS, status.error_code());
@@ -376,6 +385,7 @@ TEST_F(DatabaseRpcTest, DuplicateNamesAndProfilesReturnAlreadyExistsAndPreserveD
             rpc(&OpenpressoDaemon::Stub::addPersistentBrewProfile, sameName, response).error_code());
 
   const auto other = createProfile(makeProfile("Other"));
+  original.set_generation(original.generation() + 1);
   const auto otherOriginal = getProfile(other);
   EXPECT_EQ(grpc::StatusCode::ALREADY_EXISTS, updateProfile(other, sameName).error_code());
   EXPECT_EQ(grpc::StatusCode::ALREADY_EXISTS, updateProfile(other, profile).error_code());
@@ -555,6 +565,51 @@ TEST_F(DatabaseRpcTest, RemovingCompletedEntriesPreservesSharedHistoryAndIncompl
   EXPECT_EQ((std::vector<DatabaseId>{incomplete}), ids(findHistory()));
 }
 
+TEST_F(DatabaseRpcTest, NewSubscriberReceivesLatestIndependentGenerations)
+{
+  const auto id = profiles->create(makeProfile()).get();
+  profiles->update(id, makeProfile("Updated")).get();
+  createEntry(makeEntry());
+
+  grpc::ClientContext context;
+  context.set_deadline(std::chrono::system_clock::now() + 5s);
+  auto events = stub->events(&context, Empty{});
+  Event event;
+  do {
+    ASSERT_TRUE(events->Read(&event));
+  } while (!event.has_persistentprofileschanged());
+  EXPECT_EQ(2U, event.persistentprofileschanged().generation());
+  ASSERT_TRUE(events->Read(&event));
+  ASSERT_TRUE(event.has_brewhistorychanged());
+  EXPECT_EQ(1U, event.brewhistorychanged().generation());
+  context.TryCancel();
+  events->Finish();
+}
+
+TEST_F(DatabaseRpcTest, DispatcherJoinsPendingRepositoryCallbacksBeforeDestruction)
+{
+  stub.reset();
+  server->Shutdown();
+  server->Wait();
+  server.reset();
+  service.reset();
+
+  const auto brewId = history->createEmptyEntry().get();
+  std::promise<void> release;
+  history->find({}, [ready = release.get_future()](auto&&) { ready.wait(); });
+  auto pending = history->completeEntry(brewId, makeEntry());
+  auto destroyed = std::async(std::launch::async, [this] { dispatcher.reset(); });
+  EXPECT_EQ(std::future_status::timeout, destroyed.wait_for(50ms));
+  release.set_value();
+  destroyed.get();
+
+  EXPECT_EQ(1U, pending.get());
+  createEntry(makeEntry(200s));
+  EXPECT_EQ(2U, history->find({}).get().generation());
+  const auto id = profiles->create(makeProfile()).get();
+  EXPECT_EQ(1U, profiles->get(id).get().generation());
+}
+
 TEST_F(DatabaseRpcTest, BulkDeletesRollBackAndPublishOneEventPerCommittedBatch)
 {
   grpc::ClientContext context;
@@ -564,6 +619,13 @@ TEST_F(DatabaseRpcTest, BulkDeletesRollBackAndPublishOneEventPerCommittedBatch)
   for (int initialEvent = 0; initialEvent < 6; ++initialEvent) {
     ASSERT_TRUE(events->Read(&event));
   }
+
+  ASSERT_TRUE(events->Read(&event));
+  ASSERT_TRUE(event.has_persistentprofileschanged());
+  EXPECT_EQ(0U, event.persistentprofileschanged().generation());
+  ASSERT_TRUE(events->Read(&event));
+  ASSERT_TRUE(event.has_brewhistorychanged());
+  EXPECT_EQ(0U, event.brewhistorychanged().generation());
 
   const auto first = createProfile(makeProfile("First"));
   ASSERT_TRUE(events->Read(&event));
@@ -582,6 +644,11 @@ TEST_F(DatabaseRpcTest, BulkDeletesRollBackAndPublishOneEventPerCommittedBatch)
   ASSERT_TRUE(deleteProfiles({}).ok());
   const auto firstEntry = createEntry(makeEntry(100s));
   const auto secondEntry = createEntry(makeEntry(200s));
+  for (auto generation : {1U, 2U}) {
+    ASSERT_TRUE(events->Read(&event));
+    ASSERT_TRUE(event.has_brewhistorychanged());
+    EXPECT_EQ(generation, event.brewhistorychanged().generation());
+  }
   const auto incomplete = history->createEmptyEntry().get();
   EXPECT_EQ(grpc::StatusCode::NOT_FOUND, removeEntries({firstEntry, incomplete}).error_code());
   EXPECT_EQ((std::vector{firstEntry, secondEntry}), ids(findHistory()));
@@ -590,10 +657,12 @@ TEST_F(DatabaseRpcTest, BulkDeletesRollBackAndPublishOneEventPerCommittedBatch)
   ASSERT_TRUE(removeEntries({firstEntry, firstEntry, secondEntry}).ok());
   ASSERT_TRUE(events->Read(&event));
   EXPECT_TRUE(event.has_brewhistorychanged());
+  EXPECT_EQ(3U, event.brewhistorychanged().generation());
   EXPECT_TRUE(findHistory().entries().empty());
   ASSERT_TRUE(deleteProfiles({first, second, second}).ok());
   ASSERT_TRUE(events->Read(&event));
   EXPECT_TRUE(event.has_persistentprofileschanged());
+  EXPECT_EQ(4U, event.persistentprofileschanged().generation());
   EXPECT_TRUE(findProfiles().profiles().empty());
 
   UserSettings settings;

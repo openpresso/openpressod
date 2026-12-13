@@ -3,9 +3,11 @@
 
 #include "brew_history/brew_history_data.hpp"
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "schema.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -37,12 +39,13 @@ public:
 
   // Reserve a persistent ID; incomplete entries are excluded from get() and find().
   DatabaseId createEmptyEntry();
-  void completeEntry(DatabaseId id, const CompletedBrewHistoryEntry& entry);
+  Generation completeEntry(DatabaseId id, const CompletedBrewHistoryEntry& entry);
   CompletedBrewHistoryEntry get(DatabaseId id);
   void erase(const PersistentIdList& ids);
   void discardIncomplete();
   void discardIncomplete(DatabaseId id);
   BrewHistorySearchResult find(const FindBrewHistory& query);
+  void setGenerationChangeCallback(std::function<void(Generation)> callback);
 
 private:
   static auto searchFilters(const FindBrewHistory& query);
@@ -65,6 +68,7 @@ private:
 
 private:
   Storage m_storage;
+  GenerationCounter m_generation;
 };
 
 } // namespace openpressod::db::brew_history

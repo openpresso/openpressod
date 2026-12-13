@@ -3,11 +3,13 @@
 #include "database/brew_profile_fingerprint.hpp"
 #include "database/database_id.hpp"
 #include "database/pagination.hpp"
+#include "database/state_versioning.hpp"
 #include "database/steps_schema.hpp"
 #include "schema.hpp"
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -53,6 +55,9 @@ openpressod::DatabaseId BrewProfilesRepository::create(const BrewProfile& profil
   row.id = static_cast<DatabaseId>(m_storage.last_insert_rowid());
   saveSteps(row.id, profile);
   transaction.commit();
+
+  m_generation.advance();
+
   return row.id;
 }
 
@@ -69,19 +74,18 @@ void BrewProfilesRepository::update(DatabaseId id, const BrewProfile& profile)
   m_storage.remove_all<StepRow>(sqlite_orm::where(sqlite_orm::c(&StepRow::profileId) == id));
   saveSteps(id, profile);
   transaction.commit();
+
+  m_generation.advance();
 }
 
 openpressod::PersistentBrewProfile BrewProfilesRepository::get(DatabaseId id)
 {
-  auto transaction = m_storage.deferred_transaction_guard();
-
   auto row = m_storage.get<ProfileRow>(id);
 
   PersistentBrewProfile result;
   toPersistentProfile(row, result);
   loadSteps(id, *result.mutable_profile());
-
-  transaction.commit();
+  result.set_generation(m_generation.value());
 
   return result;
 }
@@ -97,6 +101,9 @@ void BrewProfilesRepository::erase(const PersistentIdList& ids)
     }
   }
   transaction.commit();
+  if (!uniqueIds.empty()) {
+    m_generation.advance();
+  }
 }
 
 openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfile& profile)
@@ -104,7 +111,6 @@ openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfil
   using namespace sqlite_orm;
   auto fingerprint = getFingerprint(profile);
 
-  auto transaction = m_storage.deferred_transaction_guard();
   auto rows = m_storage.get_all<ProfileRow>(where(c(&ProfileRow::fingerprint) == fingerprint));
 
   if (rows.empty()) {
@@ -114,6 +120,8 @@ openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfil
   PersistentBrewProfile result;
   toPersistentProfile(rows.front(), result);
   loadSteps(rows.front().id, *result.mutable_profile());
+  result.set_generation(m_generation.value());
+
   return result;
 }
 
@@ -127,17 +135,16 @@ openpressod::BrewProfilesSearchResult BrewProfilesRepository::find(const FindBre
     throw std::invalid_argument{"Unknown sort direction"};
   }
 
-  auto transaction = m_storage.deferred_transaction_guard();
   BrewProfilesSearchResult result;
   const auto rows = selectSearchRows(query, *result.mutable_nextpagecursor());
 
   for (const auto& row : rows) {
     auto* profile = result.add_profiles();
     toPersistentProfile(row, *profile);
+    profile->set_generation(m_generation.value());
     loadSteps(row.id, *profile->mutable_profile());
   }
 
-  transaction.commit();
   return result;
 }
 
@@ -290,4 +297,9 @@ void BrewProfilesRepository::toPersistentProfile(const ProfileRow& row, Persiste
   }
   *profile.mutable_created() = TimeUtil::SecondsToTimestamp(static_cast<int64_t>(row.created));
   *profile.mutable_modified() = TimeUtil::SecondsToTimestamp(static_cast<int64_t>(row.modified));
+}
+
+void BrewProfilesRepository::setGenerationChangeCallback(std::function<void(Generation)> callback)
+{
+  m_generation.setCallback(std::move(callback));
 }

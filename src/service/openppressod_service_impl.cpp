@@ -308,10 +308,9 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::addPersistentBrewProfile(
   grpc::CallbackServerContext* context, const BrewProfile* request, PersistentId* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_profilesRepository->create(*request, [this, reactor, response](std::future<DatabaseId> result) {
+  m_profilesRepository->create(*request, [reactor, response](std::future<DatabaseId> result) {
     try {
       response->set_id(result.get());
-      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -327,10 +326,9 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::updatePersistentBrewProfile(
   [[maybe_unused]] google::protobuf::Empty* response)
 {
   auto* reactor = context->DefaultReactor();
-  m_profilesRepository->update(request->id(), request->profile(), [this, reactor](std::future<void> result) {
+  m_profilesRepository->update(request->id(), request->profile(), [reactor](std::future<void> result) {
     try {
       result.get();
-      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -350,10 +348,9 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::deletePersistentBrewProfiles(
     reactor->Finish(grpc::Status::OK);
     return reactor;
   }
-  m_profilesRepository->erase(*request, [this, reactor](std::future<void> result) {
+  m_profilesRepository->erase(*request, [reactor](std::future<void> result) {
     try {
       result.get();
-      m_dispatcher->notifyPersistentProfilesChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {
@@ -412,10 +409,9 @@ grpc::ServerUnaryReactor* OpenpressodServiceImpl::removeBrewHistoryEntries(
     reactor->Finish(grpc::Status::OK);
     return reactor;
   }
-  m_historyRepository->erase(*request, [this, reactor](std::future<void> result) {
+  m_historyRepository->erase(*request, [reactor](std::future<void> result) {
     try {
       result.get();
-      m_dispatcher->notifyBrewHistoryChanged();
       reactor->Finish(grpc::Status::OK);
     }
     catch (const std::system_error& error) {

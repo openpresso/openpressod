@@ -463,12 +463,32 @@ TEST_F(BrewHistoryRepositoryTest, FailedProfileCleanupRestoresEntryAndSamples)
   expectCounts(0, 0, 0, 0);
 }
 
+TEST_F(BrewHistoryRepositoryTest, GenerationTracksOnlyVisibleCommits)
+{
+  std::vector<db::Generation> changes;
+  repository->setGenerationChangeCallback([&](auto generation) { changes.push_back(generation); });
+  repository->discardIncomplete(repository->createEmptyEntry());
+  const auto id = repository->createEmptyEntry();
+  EXPECT_EQ(0U, repository->find(FindBrewHistory{}).generation());
+  EXPECT_EQ(1U, repository->completeEntry(id, makeEntry()));
+  EXPECT_THROW(repository->completeEntry(id, makeEntry()), std::logic_error);
+  EXPECT_EQ(1U, repository->get(id).generation);
+  repository->erase({});
+  repository->erase(idList(id));
+  EXPECT_EQ(2U, repository->find(FindBrewHistory{}).generation());
+  repository->setGenerationChangeCallback({});
+  createEntry(makeEntry());
+  EXPECT_EQ((std::vector<db::Generation>{0, 1, 2}), changes);
+}
+
 TEST_F(BrewHistoryRepositoryTest, ReopeningPreservesEntriesAndProfileReferences)
 {
   const auto first = createEntry(makeEntry());
   const auto second = createEntry(makeEntry(200s));
   repository->erase(idList(first));
-  const auto expected = repository->find(FindBrewHistory{});
+  auto expected = repository->find(FindBrewHistory{});
+  EXPECT_EQ(3U, expected.generation());
+  expected.clear_generation();
   repository.reset();
   repository = std::make_unique<BrewHistoryRepository>(path);
   EXPECT_EQ(expected.SerializeAsString(), repository->find(FindBrewHistory{}).SerializeAsString());

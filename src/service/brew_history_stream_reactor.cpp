@@ -2,6 +2,7 @@
 
 #include "brew_history/brew_history_manager.hpp"
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "protobuf_helpers.hpp"
 
 #include <chrono>
@@ -29,9 +30,9 @@ DatabaseId BrewHistoryStreamReactor::brewId() const noexcept
   return m_brewId;
 }
 
-void BrewHistoryStreamReactor::sendBrewStop()
+void BrewHistoryStreamReactor::sendBrewStop(db::Generation generation)
 {
-  pushMessages({makeBrewStop()}, true);
+  pushMessages({makeBrewStop(generation)}, true);
 }
 
 BrewHistoryStream BrewHistoryStreamReactor::makeBrewStart(std::chrono::steady_clock::duration samplingInterval,
@@ -47,10 +48,10 @@ BrewHistoryStream BrewHistoryStreamReactor::makeBrewStart(std::chrono::steady_cl
   return message;
 }
 
-BrewHistoryStream BrewHistoryStreamReactor::makeBrewStop()
+BrewHistoryStream BrewHistoryStreamReactor::makeBrewStop(db::Generation generation)
 {
   BrewHistoryStream message;
-  message.mutable_brewhistorystop();
+  message.mutable_brewhistorystop()->set_generation(generation);
   return message;
 }
 

@@ -1,8 +1,10 @@
 #include "async_repository.hpp"
 
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "repository.hpp"
 
+#include <functional>
 #include <future>
 #include <string>
 #include <utility>
@@ -11,6 +13,7 @@
 #include <openpresso_proto/persistent_id.pb.h>
 
 using namespace openpressod::db::brew_profiles;
+using openpressod::db::Generation;
 
 AsyncBrewProfilesRepository::AsyncBrewProfilesRepository(std::string path)
 : m_repository(std::move(path))
@@ -49,4 +52,11 @@ std::future<openpressod::BrewProfilesSearchResult> AsyncBrewProfilesRepository::
   using FindProfiles = BrewProfilesSearchResult (BrewProfilesRepository::*)(const FindBrewProfiles&);
   constexpr FindProfiles findProfiles = &BrewProfilesRepository::find;
   return m_executor.executeWithFuture(findProfiles, &m_repository, std::move(query));
+}
+
+std::future<void> AsyncBrewProfilesRepository::setGenerationChangeCallback(std::function<void(Generation)> callback)
+{
+  return m_executor.executeWithFuture(&BrewProfilesRepository::setGenerationChangeCallback,
+                                      &m_repository,
+                                      std::move(callback));
 }

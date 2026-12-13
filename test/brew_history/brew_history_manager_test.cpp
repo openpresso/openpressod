@@ -91,6 +91,7 @@ TEST_F(BrewHistoryManagerTest, StopPersistsExactlyTheSamplesDeliveredToLiveSubsc
   auto tail = readToEnd(live);
   messages.insert(messages.end(), tail.begin(), tail.end());
   expectCompleted(messages);
+  EXPECT_EQ(1U, messages.back().brewhistorystop().generation());
 
   // Subscribing is queued after stop, so the history lookup must observe the completed write.
   const auto replay = readToEnd(subscribe(id));
@@ -168,6 +169,7 @@ TEST_F(BrewHistoryManagerTest, ConsecutiveBrewsResetStepSamplesAndProfileWithout
   const auto first = readToEnd(subscribe(ids.front()));
   ASSERT_EQ(3U, first.size());
   EXPECT_EQ("First", first.front().brewhistorystart().profile().name());
+  EXPECT_EQ(2U, first.back().brewhistorystop().generation());
 }
 
 TEST_F(BrewHistoryManagerTest, MissingEntryAndCancellingTheLastSubscriberDoNotInterruptTheActiveBrew)
@@ -218,11 +220,31 @@ TEST_F(BrewHistoryManagerTest, DestructionStopsAnActiveSamplerWithoutWaitingForT
   EXPECT_LT(std::chrono::steady_clock::now() - before, 2s);
 }
 
+TEST_F(BrewHistoryManagerTest, StopReturnsWhileHistoryCommitIsBlocked)
+{
+  startServer();
+  const auto id = startBrew(makeProfile());
+  auto& live = subscribe(id);
+  BrewHistoryStream message;
+  ASSERT_TRUE(live.next(message));
+  std::promise<void> release;
+  history->get(id, [ready = release.get_future()](auto&&) { ready.wait(); });
+  auto stopped = std::async(std::launch::async, [this] { manager->stopBrew(); });
+  EXPECT_EQ(std::future_status::ready, stopped.wait_for(2s));
+  release.set_value();
+  stopped.get();
+  const auto tail = readToEnd(live);
+  ASSERT_FALSE(tail.empty());
+  EXPECT_EQ(1U, tail.back().brewhistorystop().generation());
+  EXPECT_EQ(1U, history->get(id).get().generation);
+}
+
 TEST_F(BrewHistoryManagerTest, CancelledHistoryReadCanFinishAfterManagerShutdown)
 {
   startServer();
   const auto id = startBrew(makeProfile());
   manager->stopBrew();
+  expectCompleted(readToEnd(subscribe(id)));
 
   // Hold the repository queue until the cancelled stream has been removed.
   std::promise<void> release;

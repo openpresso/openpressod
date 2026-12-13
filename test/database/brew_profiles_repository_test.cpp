@@ -125,6 +125,32 @@ TEST_F(BrewProfilesRepositoryTest, CreateRoundTripsAllFieldsAndOrderedSteps)
   EXPECT_EQ(stored.SerializeAsString(), found.profiles(0).SerializeAsString());
 }
 
+TEST_F(BrewProfilesRepositoryTest, GenerationsTrackCommittedChangesAndCallbackReplacement)
+{
+  std::vector<db::Generation> first;
+  repository->setGenerationChangeCallback([&](auto generation) { first.push_back(generation); });
+  const auto id = repository->create(makeProfile());
+  EXPECT_THROW(repository->create(makeProfile()), std::system_error);
+  repository->erase({});
+  std::vector<db::Generation> second;
+  repository->setGenerationChangeCallback([&](auto generation) { second.push_back(generation); });
+  repository->update(id, makeProfile("Updated"));
+  EXPECT_EQ(2U, repository->get(id).generation());
+  EXPECT_EQ(2U, repository->find(makeProfile("Updated")).generation());
+  const auto page = repository->find(FindBrewProfiles{});
+  ASSERT_EQ(1, page.profiles_size());
+  EXPECT_EQ(2U, page.profiles(0).generation());
+  repository->erase(idList(id));
+  repository->setGenerationChangeCallback({});
+  const auto recreatedId = repository->create(makeProfile());
+  const auto recreatedPage = repository->find(FindBrewProfiles{});
+  ASSERT_EQ(1, recreatedPage.profiles_size());
+  EXPECT_EQ(recreatedId, recreatedPage.profiles(0).id());
+  EXPECT_EQ(4U, recreatedPage.profiles(0).generation());
+  EXPECT_EQ((std::vector<db::Generation>{0, 1}), first);
+  EXPECT_EQ((std::vector<db::Generation>{1, 2, 3}), second);
+}
+
 TEST_F(BrewProfilesRepositoryTest, FindByProfileReturnsCompletePersistentProfile)
 {
   repository->create(makeProfile("Other"));
@@ -312,6 +338,8 @@ TEST_F(BrewProfilesRepositoryTest, ReopeningDatabasePreservesUpdatesAndDeletions
   repository->update(second, makeProfile("Updated"));
   repository->erase(idList(first));
   auto original = repository->get(second);
+  EXPECT_EQ(4U, original.generation());
+  original.clear_generation();
   repository.reset();
   repository = std::make_unique<BrewProfilesRepository>(path);
   EXPECT_EQ(original.SerializeAsString(), repository->get(second).SerializeAsString());

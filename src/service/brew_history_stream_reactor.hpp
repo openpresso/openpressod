@@ -2,6 +2,7 @@
 #define BREW_HISTORY_STREAM_REACTOR_HPP
 
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "streaming_reactor.hpp"
 
 #include <chrono>
@@ -42,18 +43,19 @@ public:
     pushMessage(makeSample(sampleData));
   }
 
-  void sendBrewStop();
+  void sendBrewStop(db::Generation generation);
   void sendEntryNotFound();
 
   template <std::ranges::input_range R>
   void sendCompletedBrew(std::chrono::steady_clock::duration samplingInterval,
                          std::chrono::system_clock::time_point startPoint,
                          BrewProfile profile,
-                         const R& samples)
+                         const R& samples,
+                         db::Generation generation)
   {
     std::list<BrewHistoryStream> queue = {makeBrewStart(samplingInterval, startPoint, std::move(profile))};
     queue.splice(queue.end(), makeSamples(samples));
-    queue.push_back(makeBrewStop());
+    queue.push_back(makeBrewStop(generation));
     pushMessages(std::move(queue), true);
   }
 
@@ -62,7 +64,7 @@ private:
                                          std::chrono::system_clock::time_point startPoint,
                                          BrewProfile profile);
 
-  static BrewHistoryStream makeBrewStop();
+  static BrewHistoryStream makeBrewStop(db::Generation generation);
 
   template <typename T>
   static BrewHistoryStream makeSample(const T& sampleData)

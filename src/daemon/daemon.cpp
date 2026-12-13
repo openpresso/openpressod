@@ -53,8 +53,13 @@ Daemon::Daemon(const std::string& configPath)
 
   auto brewHistoryManager = std::make_shared<BrewHistoryManager>(sampler, historyRepository);
 
-  auto dispatcher = std::make_shared<AsyncEventDispatcher>(
-    std::move(stateManager), std::move(profileManager), std::move(settingsManager), sampler, brewHistoryManager);
+  auto dispatcher = std::make_shared<AsyncEventDispatcher>(std::move(stateManager),
+                                                           std::move(profileManager),
+                                                           std::move(settingsManager),
+                                                           sampler,
+                                                           brewHistoryManager,
+                                                           profilesRepository,
+                                                           historyRepository);
 
   m_buttonsHandler = std::make_unique<ButtonsCallbackRegistrator>(dispatcher, m_core, config);
   m_service = std::make_unique<ServiceManager>(

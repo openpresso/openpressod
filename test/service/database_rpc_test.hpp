@@ -169,7 +169,7 @@ protected:
     sampler = std::make_shared<MetricsSampler>(core, config);
     historyManager = std::make_shared<BrewHistoryManager>(sampler, history);
     dispatcher = std::make_shared<AsyncEventDispatcher>(
-      std::move(state), std::move(profileManager), std::move(settings), sampler, historyManager);
+      std::move(state), std::move(profileManager), std::move(settings), sampler, historyManager, profiles, history);
     service =
       std::make_unique<OpenpressodServiceImpl>(dispatcher, historyManager, sampler, profiles, history);
     grpc::ServerBuilder builder;

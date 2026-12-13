@@ -3,6 +3,7 @@
 
 #include "streaming_reactor.hpp"
 
+#include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/events.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
@@ -26,7 +27,8 @@ public:
   void notifyChanged(UserSettings userSettings);
   void notifyChanged(BrewProgress brewProgress);
   void notifyChanged(HeaterState heaterState);
-  void notifyChanged(Event event);
+  void notifyChanged(BrewProfilesChange change);
+  void notifyChanged(BrewHistoryChange change);
 
 private:
   AsyncEventDispatcher* m_owner;

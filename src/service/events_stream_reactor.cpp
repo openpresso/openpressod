@@ -4,6 +4,7 @@
 
 #include <utility>
 
+#include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/events.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
@@ -70,7 +71,16 @@ void EventsStreamReactor::notifyChanged(HeaterState heaterState)
   pushMessage(std::move(event));
 }
 
-void EventsStreamReactor::notifyChanged(Event event)
+void EventsStreamReactor::notifyChanged(BrewProfilesChange change)
 {
+  Event event;
+  *event.mutable_persistentprofileschanged() = std::move(change);
+  pushMessage(std::move(event));
+}
+
+void EventsStreamReactor::notifyChanged(BrewHistoryChange change)
+{
+  Event event;
+  *event.mutable_brewhistorychanged() = std::move(change);
   pushMessage(std::move(event));
 }

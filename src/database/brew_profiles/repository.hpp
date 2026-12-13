@@ -2,9 +2,11 @@
 #define BREW_PROFILES_REPOSITORY_HPP
 
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "schema.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,8 @@ public:
   PersistentBrewProfile find(const BrewProfile& profile);
   BrewProfilesSearchResult find(const FindBrewProfiles& query);
 
+  void setGenerationChangeCallback(std::function<void(Generation)> callback);
+
 private:
   static auto searchFilters(const FindBrewProfiles& query);
   std::vector<ProfileRow> selectSearchRows(const FindBrewProfiles& query, std::string& nextCursor);
@@ -47,6 +51,7 @@ private:
 
 private:
   Storage m_storage;
+  GenerationCounter m_generation;
 };
 
 } // namespace openpressod::db::brew_profiles

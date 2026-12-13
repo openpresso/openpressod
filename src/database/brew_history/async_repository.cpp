@@ -2,8 +2,10 @@
 
 #include "brew_history/brew_history_data.hpp"
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "repository.hpp"
 
+#include <functional>
 #include <future>
 #include <string>
 #include <utility>
@@ -28,7 +30,8 @@ std::future<openpressod::DatabaseId> AsyncBrewHistoryRepository::createEmptyEntr
   return m_executor.executeWithFuture(&BrewHistoryRepository::createEmptyEntry, &m_repository);
 }
 
-std::future<void> AsyncBrewHistoryRepository::completeEntry(DatabaseId id, CompletedBrewHistoryEntry entry)
+std::future<openpressod::db::Generation> AsyncBrewHistoryRepository::completeEntry(
+  DatabaseId id, CompletedBrewHistoryEntry entry)
 {
   return m_executor.executeWithFuture(
     &BrewHistoryRepository::completeEntry, &m_repository, id, std::move(entry));
@@ -47,4 +50,11 @@ std::future<void> AsyncBrewHistoryRepository::erase(PersistentIdList ids)
 std::future<openpressod::BrewHistorySearchResult> AsyncBrewHistoryRepository::find(FindBrewHistory query)
 {
   return m_executor.executeWithFuture(&BrewHistoryRepository::find, &m_repository, std::move(query));
+}
+
+std::future<void> AsyncBrewHistoryRepository::setGenerationChangeCallback(std::function<void(Generation)> callback)
+{
+  return m_executor.executeWithFuture(&BrewHistoryRepository::setGenerationChangeCallback,
+                                      &m_repository,
+                                      std::move(callback));
 }

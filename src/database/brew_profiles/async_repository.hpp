@@ -2,9 +2,11 @@
 #define ASYNC_BREW_PROFILES_REPOSITORY_HPP
 
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "repository.hpp"
 #include "utils/procedures_serial_executor.hpp"
 
+#include <functional>
 #include <future>
 #include <string>
 #include <utility>
@@ -47,6 +49,8 @@ public:
   std::future<BrewProfilesSearchResult> find(FindBrewProfiles query);
   template <typename Cb>
   void find(FindBrewProfiles query, Cb&& callback);
+
+  std::future<void> setGenerationChangeCallback(std::function<void(Generation)> callback);
 
 private:
   BrewProfilesRepository m_repository;

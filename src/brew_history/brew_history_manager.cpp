@@ -8,7 +8,6 @@
 
 #include <chrono>
 #include <cstddef>
-#include <future>
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -73,7 +72,7 @@ DatabaseId BrewHistoryManager::startBrew(const BrewProfile& profile) noexcept
 void BrewHistoryManager::stopBrew() noexcept
 {
   unsubscribe();
-  m_executor.executeWithFuture(&BrewHistoryManager::doStopBrew, this).get();
+  m_executor.executeDiscardResult(&BrewHistoryManager::doStopBrew, this);
 }
 
 void BrewHistoryManager::doAddStreamReactor(std::shared_ptr<BrewHistoryStreamReactor> reactor)
@@ -88,7 +87,7 @@ void BrewHistoryManager::doAddStreamReactor(std::shared_ptr<BrewHistoryStreamRea
     try {
       auto entry = entryFuture.get();
       reactor->sendCompletedBrew(
-        entry.samplingInterval, entry.brewStartTime, std::move(entry.profile), entry.samples);
+        entry.samplingInterval, entry.brewStartTime, std::move(entry.profile), entry.samples, entry.generation);
     }
     catch (const std::system_error&) {
       reactor->sendEntryNotFound();
@@ -122,11 +121,6 @@ void BrewHistoryManager::doStopBrew()
     return;
   }
 
-  for (auto&& sink : m_activeEventSinks) {
-    sink->sendBrewStop();
-  }
-  m_eventsSinks.splice(m_eventsSinks.end(), m_activeEventSinks);
-
   CompletedBrewHistoryEntry entry{
     .brewStartTime = m_brewStartTime,
     .samplingInterval = m_sampler->samplingInterval(),
@@ -134,7 +128,11 @@ void BrewHistoryManager::doStopBrew()
     .samples = std::move(m_samples),
   };
 
-  m_repository->completeEntry(m_brewId.value(), std::move(entry)).get();
+  const auto generation = m_repository->completeEntry(m_brewId.value(), std::move(entry)).get();
+  for (const auto& sink : m_activeEventSinks) {
+    sink->sendBrewStop(generation);
+  }
+  m_eventsSinks.splice(m_eventsSinks.end(), m_activeEventSinks);
   m_brewId.reset();
 }
 

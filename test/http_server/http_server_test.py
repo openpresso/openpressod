@@ -105,6 +105,8 @@ class HttpServerTest(unittest.TestCase):
                 # Power, brew, steam, heater, active profile, and user settings.
                 for tag in (0x0A, 0x32, 0x1A, 0x3A, 0x2A, 0x22):
                     self.assertTrue(self.read_event(response).startswith(bytes([tag])))
+                self.assertEqual(self.read_event(response), b"\x42\x00")  # Profiles generation 0
+                self.assertEqual(self.read_event(response), b"\x4a\x02\x08\x01")  # History generation 1
                 yield connection, response
 
     def wait_for_event_stream_release(self, process):
@@ -141,7 +143,7 @@ class HttpServerTest(unittest.TestCase):
             start = base64.b64decode(body[:start_size], validate=True)
             self.assertEqual(len(start), 5 + size)
             self.assertEqual(start[5], 0x0A)  # BrewHistoryStart
-            stop = base64.b64encode(frame(b"\x1a\x00"))  # BrewHistoryStop
+            stop = base64.b64encode(frame(b"\x1a\x02\x08\x01"))  # BrewHistoryStop, generation 1
             self.assertEqual(body[start_size:], stop + base64.b64encode(OK))
             self.assertEqual(self.request("GET", "/")[0], 404)
 

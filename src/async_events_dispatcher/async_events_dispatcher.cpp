@@ -1,6 +1,9 @@
 #include "async_events_dispatcher.hpp"
 
 #include "brew_history/brew_history_manager.hpp"
+#include "database/brew_history/async_repository.hpp"
+#include "database/brew_profiles/async_repository.hpp"
+#include "database/state_versioning.hpp"
 #include "metrics/metrics_sampler.hpp"
 #include "service/events_stream_reactor.hpp"
 #include "state_manager/brew_profile_manager.hpp"
@@ -15,34 +18,64 @@
 #include <utility>
 #include <variant>
 
+#include <boost/scope/scope_fail.hpp>
+#include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
-#include <openpresso_proto/events.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
 #include <spdlog/spdlog.h>
 
 using namespace openpressod;
 
-AsyncEventDispatcher::AsyncEventDispatcher(std::unique_ptr<StateManager> stateManager,
-                                           std::unique_ptr<BrewProfileManager> brewProfileManager,
-                                           std::unique_ptr<UserSettingsManager> userSettingsManager,
-                                           std::shared_ptr<MetricsSampler> sampler,
-                                           std::shared_ptr<BrewHistoryManager> brewHistoryManager)
+AsyncEventDispatcher::AsyncEventDispatcher(
+  std::unique_ptr<StateManager> stateManager,
+  std::unique_ptr<BrewProfileManager> brewProfileManager,
+  std::unique_ptr<UserSettingsManager> userSettingsManager,
+  std::shared_ptr<MetricsSampler> sampler,
+  std::shared_ptr<BrewHistoryManager> brewHistoryManager,
+  std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
+  std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository)
 : m_stateManager{std::move(stateManager)}
 , m_brewProfileManager{std::move(brewProfileManager)}
 , m_userSettings{std::move(userSettingsManager)}
 , m_brewHistoryManager{std::move(brewHistoryManager)}
 , m_sampler{std::move(sampler)}
+, m_profilesRepository{std::move(profilesRepository)}
+, m_historyRepository{std::move(historyRepository)}
 {
   m_stateManager->registerBrewProfilerCallback([this](auto cbData) { brewCallback(cbData); });
   m_stateManager->setHeatingStatusChangeCallback([this](auto status) {
     m_executor.executeDiscardResult(&AsyncEventDispatcher::notifyHeatingStatusChange, this, status);
   });
+  registerGenerationCallbacks();
   spdlog::debug("Events dispatcher created");
 }
 
 AsyncEventDispatcher::~AsyncEventDispatcher()
 {
+  unregisterGenerationCallbacks();
   m_executor.executeWithFuture(&AsyncEventDispatcher::doSetPowerState, this, false).get();
+}
+
+void AsyncEventDispatcher::registerGenerationCallbacks()
+{
+  boost::scope::scope_fail cleanup{[this] { unregisterGenerationCallbacks(); }};
+  auto profiles = m_profilesRepository->setGenerationChangeCallback([this](db::Generation gen) {
+    m_executor.executeDiscardResult(&AsyncEventDispatcher::doNotifyProfilesDatabaseChange, this, gen);
+  });
+  auto history = m_historyRepository->setGenerationChangeCallback([this](db::Generation gen) {
+    m_executor.executeDiscardResult(&AsyncEventDispatcher::doNotifyHistoryDatabaseChange, this, gen);
+  });
+
+  profiles.get();
+  history.get();
+}
+
+void AsyncEventDispatcher::unregisterGenerationCallbacks()
+{
+  auto profiles = m_profilesRepository->setGenerationChangeCallback({});
+  auto history = m_historyRepository->setGenerationChangeCallback({});
+  profiles.get();
+  history.get();
 }
 
 void AsyncEventDispatcher::togglePowerState()
@@ -174,29 +207,6 @@ void AsyncEventDispatcher::profilerStopCallback()
   }
 
   m_brewHistoryManager->stopBrew();
-  notifyBrewHistoryChanged();
-}
-
-void AsyncEventDispatcher::notifyPersistentProfilesChanged()
-{
-  m_executor.executeDiscardResult([this] {
-    Event event;
-    event.mutable_persistentprofileschanged();
-    for (auto&& sink : m_eventsSinks) {
-      sink->notifyChanged(event);
-    }
-  });
-}
-
-void AsyncEventDispatcher::notifyBrewHistoryChanged()
-{
-  m_executor.executeDiscardResult([this] {
-    Event event;
-    event.mutable_brewhistorychanged();
-    for (auto&& sink : m_eventsSinks) {
-      sink->notifyChanged(event);
-    }
-  });
 }
 
 void AsyncEventDispatcher::notifyHeatingStatusChange(HeatingStatus status)
@@ -254,6 +264,18 @@ void AsyncEventDispatcher::sendInitialState(const std::unique_ptr<EventsStreamRe
   }
 
   sink->notifyChanged(m_userSettings->getSettings());
+
+  {
+    BrewProfilesChange change;
+    change.set_generation(m_profilesGeneration);
+    sink->notifyChanged(std::move(change));
+  }
+
+  {
+    BrewHistoryChange change;
+    change.set_generation(m_historyGeneration);
+    sink->notifyChanged(std::move(change));
+  }
 }
 
 void AsyncEventDispatcher::doNotifyBrewStepChange(step_index_t step)
@@ -291,4 +313,26 @@ void AsyncEventDispatcher::brewCallback(std::variant<step_index_t, stopped_flag_
   };
 
   std::visit(visitor, step);
+}
+
+void AsyncEventDispatcher::doNotifyProfilesDatabaseChange(db::Generation gen)
+{
+  m_profilesGeneration = gen;
+  BrewProfilesChange change;
+  change.set_generation(m_profilesGeneration);
+
+  for (auto&& sink : m_eventsSinks) {
+    sink->notifyChanged(change);
+  }
+}
+
+void AsyncEventDispatcher::doNotifyHistoryDatabaseChange(db::Generation gen)
+{
+  m_historyGeneration = gen;
+  BrewHistoryChange change;
+  change.set_generation(m_historyGeneration);
+
+  for (auto&& sink : m_eventsSinks) {
+    sink->notifyChanged(change);
+  }
 }
