@@ -801,8 +801,8 @@ TEST_F(DatabaseRpcTest, ActivatePersistentProfileAppliesStoredContentsAnd64BitId
   const auto status = activateProfile(id);
   ASSERT_TRUE(status.ok()) << status.error_message();
   const auto active = getActiveProfile();
-  ASSERT_TRUE(active.has_profile());
-  EXPECT_EQ(profile.SerializeAsString(), active.profile().SerializeAsString());
+  ASSERT_TRUE(active.has_persistent());
+  EXPECT_EQ(original.SerializeAsString(), active.persistent().SerializeAsString());
   EXPECT_EQ(original.SerializeAsString(), getProfile(id).SerializeAsString());
   auto config =
     OpenpressodConfig::fromString("[global]\ndaemon_data_directory = '" + directory.string() + "'\n");
@@ -823,7 +823,7 @@ TEST_F(DatabaseRpcTest, ActivatePersistentProfileLoadsLatestDatabaseVersion)
   ASSERT_TRUE(updateProfile(id, replacement).ok());
   EXPECT_EQ(profile.SerializeAsString(), getActiveProfile().profile().SerializeAsString());
   ASSERT_TRUE(activateProfile(id).ok());
-  EXPECT_EQ(replacement.SerializeAsString(), getActiveProfile().profile().SerializeAsString());
+  EXPECT_EQ(replacement.SerializeAsString(), getActiveProfile().persistent().profile().SerializeAsString());
 }
 
 TEST_F(DatabaseRpcTest, MissingPersistentProfileAndEmptyActivationLeaveActiveProfileUnchanged)
@@ -863,7 +863,7 @@ TEST_F(DatabaseRpcTest, InvalidProfileLeavesControllerAndSavedProfileUnchanged)
   invalid.mutable_stopcondition()->clear_type();
   EXPECT_EQ(grpc::StatusCode::ABORTED, activateProfile(createProfile(invalid)).error_code());
 
-  EXPECT_EQ(original.SerializeAsString(), getActiveProfile().profile().SerializeAsString());
+  EXPECT_EQ(original.SerializeAsString(), getActiveProfile().persistent().profile().SerializeAsString());
   auto config =
     OpenpressodConfig::fromString("[global]\ndaemon_data_directory = '" + directory.string() + "'\n");
   BrewProfileManager saved(config);
@@ -880,7 +880,7 @@ TEST_F(DatabaseRpcTest, PersistentActivationDatabaseFailureReturnsInternalAndCan
   EXPECT_EQ(initial.SerializeAsString(), getActiveProfile().SerializeAsString());
   sql(profilesPath, "ALTER TABLE unavailable_profiles RENAME TO profiles");
   ASSERT_TRUE(activateProfile(id).ok());
-  EXPECT_EQ("Stored", getActiveProfile().profile().name());
+  EXPECT_EQ(id, getActiveProfile().persistent().id());
 }
 
 TEST_F(DatabaseRpcTest, PersistentActivationWhileBrewingIsAbortedAndCanBeRetried)
@@ -897,7 +897,7 @@ TEST_F(DatabaseRpcTest, PersistentActivationWhileBrewingIsAbortedAndCanBeRetried
   testing::Mock::VerifyAndClearExpectations(brewController.get());
   testing::Mock::VerifyAndClearExpectations(profiler.get());
   ASSERT_TRUE(activateProfile(id).ok());
-  EXPECT_EQ("Stored", getActiveProfile().profile().name());
+  EXPECT_EQ(id, getActiveProfile().persistent().id());
 }
 
 } // namespace openpressod::test

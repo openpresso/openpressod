@@ -119,6 +119,8 @@ private:
   void doStop();
   void profilerStopCallback();
   void doNotifyBrewStepChange(step_index_t step);
+  ActiveBrewProfile activeBrewProfile() const;
+  void publishActiveBrewProfile(bool force);
   void sendInitialState(const std::unique_ptr<EventsStreamReactor>& sink);
   void brewCallback(std::variant<step_index_t, stopped_flag_t> step);
   void notifyHeatingStatusChange(HeatingStatus status);
@@ -131,6 +133,7 @@ private:
   std::unique_ptr<UserSettingsManager> m_userSettings;
   std::shared_ptr<BrewHistoryManager> m_brewHistoryManager;
   std::optional<DatabaseId> m_brewId;
+  std::optional<DatabaseId> m_reportedProfileId;
   std::list<std::unique_ptr<EventsStreamReactor>> m_eventsSinks;
   std::shared_ptr<MetricsSampler> m_sampler;
   std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> m_profilesRepository;
@@ -151,13 +154,7 @@ inline void AsyncEventDispatcher::resetWeight(Cb&& callback)
 template <typename Cb>
 inline void AsyncEventDispatcher::getBrewProfile(Cb&& callback)
 {
-  m_executor.executeWithCallback(
-    [this] {
-      ActiveBrewProfile profileInfo;
-      profileInfo.mutable_profile()->CopyFrom(m_brewProfileManager->getProfile());
-      return profileInfo;
-    },
-    std::forward<Cb>(callback));
+  m_executor.executeWithCallback(&AsyncEventDispatcher::activeBrewProfile, std::forward<Cb>(callback), this);
 }
 
 template <typename Cb>
@@ -171,12 +168,7 @@ inline void AsyncEventDispatcher::setBrewProfile(BrewProfile profile, Cb&& callb
       m_brewProfileManager->saveProfile(profile);
       m_brewProfileManager->applyBrewProfile(*m_stateManager);
 
-      ActiveBrewProfile profileUpdate;
-      *profileUpdate.mutable_profile() = std::move(profile);
-
-      for (auto&& sink : m_eventsSinks) {
-        sink->notifyChanged(profileUpdate);
-      }
+      publishActiveBrewProfile(true);
     },
     std::forward<Cb>(callback));
 }
