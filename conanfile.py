@@ -44,7 +44,10 @@ class openpressod(ConanFile):
         if(self.options.build_docs != "DocsOnly"):
             self.test_requires("gtest/1.17.0")
         if self.options.build_docs:
-            self.tool_requires("doxygen/[>=1.16.0 <1.17.0]")
+            self.tool_requires(
+                "doxygen/[>=1.16.0 <1.17.0]",
+                options={"enable_search": False}
+            )
 
     def requirements(self):
         if(self.options.build_docs == "DocsOnly"):
