@@ -106,7 +106,7 @@ void BrewProfilesRepository::erase(const PersistentIdList& ids)
   }
 }
 
-openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfile& profile)
+std::optional<openpressod::PersistentBrewProfile> BrewProfilesRepository::find(const BrewProfile& profile)
 {
   using namespace sqlite_orm;
   auto fingerprint = getFingerprint(profile);
@@ -114,7 +114,7 @@ openpressod::PersistentBrewProfile BrewProfilesRepository::find(const BrewProfil
   auto rows = m_storage.get_all<ProfileRow>(where(c(&ProfileRow::fingerprint) == fingerprint));
 
   if (rows.empty()) {
-    throw std::system_error{orm_error_code::not_found};
+    return std::nullopt;
   }
 
   PersistentBrewProfile result;

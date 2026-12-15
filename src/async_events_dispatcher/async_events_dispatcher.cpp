@@ -15,7 +15,6 @@
 #include <future>
 #include <memory>
 #include <optional>
-#include <system_error>
 #include <utility>
 #include <variant>
 
@@ -24,7 +23,6 @@
 #include <openpresso_proto/brew_profile.pb.h>
 #include <openpresso_proto/machine_state.pb.h>
 #include <spdlog/spdlog.h>
-#include <sqlite_orm/sqlite_orm.h>
 
 using namespace openpressod;
 
@@ -234,13 +232,10 @@ ActiveBrewProfile AsyncEventDispatcher::activeBrewProfile() const
 {
   const auto& profile = m_brewProfileManager->getProfile();
   ActiveBrewProfile active;
-  try {
-    *active.mutable_persistent() = m_profilesRepository->find(profile).get();
+  if (auto match = m_profilesRepository->find(profile).get()) {
+    *active.mutable_persistent() = std::move(*match);
   }
-  catch (const std::system_error& error) {
-    if (error.code() != sqlite_orm::make_error_code(sqlite_orm::orm_error_code::not_found)) {
-      spdlog::warn("Failed to match the active brew profile: {}", error.what());
-    }
+  else {
     active.mutable_profile()->CopyFrom(profile);
   }
   return active;

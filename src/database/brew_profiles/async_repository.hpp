@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <future>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -42,7 +43,7 @@ public:
   template <typename Cb>
   void erase(PersistentIdList ids, Cb&& callback);
 
-  std::future<PersistentBrewProfile> find(BrewProfile profile);
+  std::future<std::optional<PersistentBrewProfile>> find(BrewProfile profile);
   template <typename Cb>
   void find(BrewProfile profile, Cb&& callback);
 
@@ -87,7 +88,8 @@ inline void AsyncBrewProfilesRepository::erase(PersistentIdList ids, Cb&& callba
 template <typename Cb>
 inline void AsyncBrewProfilesRepository::find(BrewProfile profile, Cb&& callback)
 {
-  using FindProfile = PersistentBrewProfile (BrewProfilesRepository::*)(const BrewProfile&);
+  using FindProfile =
+    std::optional<PersistentBrewProfile> (BrewProfilesRepository::*)(const BrewProfile&);
   constexpr FindProfile findProfile = &BrewProfilesRepository::find;
   m_executor.executeWithCallback(findProfile, std::forward<Cb>(callback), &m_repository, std::move(profile));
 }

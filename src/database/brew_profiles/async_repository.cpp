@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <future>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -40,9 +41,10 @@ std::future<void> AsyncBrewProfilesRepository::erase(PersistentIdList ids)
   return m_executor.executeWithFuture(&BrewProfilesRepository::erase, &m_repository, std::move(ids));
 }
 
-std::future<openpressod::PersistentBrewProfile> AsyncBrewProfilesRepository::find(BrewProfile profile)
+std::future<std::optional<openpressod::PersistentBrewProfile>> AsyncBrewProfilesRepository::find(BrewProfile profile)
 {
-  using FindProfile = PersistentBrewProfile (BrewProfilesRepository::*)(const BrewProfile&);
+  using FindProfile =
+    std::optional<PersistentBrewProfile> (BrewProfilesRepository::*)(const BrewProfile&);
   constexpr FindProfile findProfile = &BrewProfilesRepository::find;
   return m_executor.executeWithFuture(findProfile, &m_repository, std::move(profile));
 }

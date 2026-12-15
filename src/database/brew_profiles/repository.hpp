@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,7 @@ public:
   PersistentBrewProfile get(DatabaseId id);
   // Rolls back the deletion when any requested ID is missing.
   void erase(const PersistentIdList& ids);
-  PersistentBrewProfile find(const BrewProfile& profile);
+  std::optional<PersistentBrewProfile> find(const BrewProfile& profile);
   BrewProfilesSearchResult find(const FindBrewProfiles& query);
 
   void setGenerationChangeCallback(std::function<void(Generation)> callback);
