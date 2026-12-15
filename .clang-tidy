@@ -32,4 +32,6 @@ CheckOptions:
     value:           True
   - key:             readability-identifier-length.IgnoredParameterNames
     value:           'ok|id'
+  - key:             readability-identifier-length.IgnoredVariableNames
+    value:           'ok|id'
 ...

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 using namespace openpressod;
 using namespace openpressod::db::brew_profiles;
@@ -40,6 +41,13 @@ BrewProfile makeProfile(std::string name = "Espresso")
     }
   }
   return profile;
+}
+
+PersistentIdList idList(DatabaseId id)
+{
+  PersistentIdList ids;
+  ids.add_id(id);
+  return ids;
 }
 
 std::vector<DatabaseId> ids(const BrewProfilesSearchResult& result)
@@ -93,7 +101,7 @@ TEST_F(BrewProfilesRepositoryTest, EmptyDatabaseAndMissingIds)
   EXPECT_EQ(0, repository->find(FindBrewProfiles{}).profiles_size());
   EXPECT_THROW(repository->get(42), std::system_error);
   EXPECT_THROW(repository->update(42, makeProfile()), std::system_error);
-  EXPECT_THROW(repository->erase(42), std::system_error);
+  EXPECT_THROW(repository->erase(idList(42)), std::system_error);
   EXPECT_EQ(0, repository->find(FindBrewProfiles{}).profiles_size());
 }
 
@@ -117,6 +125,32 @@ TEST_F(BrewProfilesRepositoryTest, CreateRoundTripsAllFieldsAndOrderedSteps)
   EXPECT_EQ(stored.SerializeAsString(), found.profiles(0).SerializeAsString());
 }
 
+TEST_F(BrewProfilesRepositoryTest, GenerationsTrackCommittedChangesAndCallbackReplacement)
+{
+  std::vector<db::Generation> first;
+  repository->setGenerationChangeCallback([&](auto generation) { first.push_back(generation); });
+  const auto id = repository->create(makeProfile());
+  EXPECT_THROW(repository->create(makeProfile()), std::system_error);
+  repository->erase({});
+  std::vector<db::Generation> second;
+  repository->setGenerationChangeCallback([&](auto generation) { second.push_back(generation); });
+  repository->update(id, makeProfile("Updated"));
+  EXPECT_EQ(2U, repository->get(id).generation());
+  EXPECT_EQ(2U, repository->find(makeProfile("Updated")).value().generation());
+  const auto page = repository->find(FindBrewProfiles{});
+  ASSERT_EQ(1, page.profiles_size());
+  EXPECT_EQ(2U, page.profiles(0).generation());
+  repository->erase(idList(id));
+  repository->setGenerationChangeCallback({});
+  const auto recreatedId = repository->create(makeProfile());
+  const auto recreatedPage = repository->find(FindBrewProfiles{});
+  ASSERT_EQ(1, recreatedPage.profiles_size());
+  EXPECT_EQ(recreatedId, recreatedPage.profiles(0).id());
+  EXPECT_EQ(4U, recreatedPage.profiles(0).generation());
+  EXPECT_EQ((std::vector<db::Generation>{0, 1}), first);
+  EXPECT_EQ((std::vector<db::Generation>{1, 2, 3}), second);
+}
+
 TEST_F(BrewProfilesRepositoryTest, FindByProfileReturnsCompletePersistentProfile)
 {
   repository->create(makeProfile("Other"));
@@ -125,21 +159,22 @@ TEST_F(BrewProfilesRepositoryTest, FindByProfileReturnsCompletePersistentProfile
   sql("UPDATE profiles SET created_at = 100, modified_at = 200");
   const auto expected = repository->get(id);
   const auto found = repository->find(profile);
-  EXPECT_EQ(expected.SerializeAsString(), found.SerializeAsString());
-  EXPECT_EQ(profile.SerializeAsString(), found.profile().SerializeAsString());
-  EXPECT_EQ(expected.SerializeAsString(), repository->find(profile).SerializeAsString());
+  ASSERT_TRUE(found.has_value());
+  EXPECT_EQ(expected.SerializeAsString(), found->SerializeAsString());
+  EXPECT_EQ(profile.SerializeAsString(), found->profile().SerializeAsString());
+  EXPECT_EQ(expected.SerializeAsString(), repository->find(profile).value().SerializeAsString());
 }
 
-TEST_F(BrewProfilesRepositoryTest, FindByProfileThrowsWhenMissingAndRepositoryRemainsUsable)
+TEST_F(BrewProfilesRepositoryTest, FindByProfileReturnsNoMatchWhenMissing)
 {
   const auto profile = makeProfile();
-  EXPECT_THROW(repository->find(profile), std::system_error);
+  EXPECT_FALSE(repository->find(profile).has_value());
   const auto id = repository->create(profile);
-  EXPECT_EQ(id, repository->find(profile).id());
-  repository->erase(id);
-  EXPECT_THROW(repository->find(profile), std::system_error);
+  EXPECT_EQ(id, repository->find(profile).value().id());
+  repository->erase(idList(id));
+  EXPECT_FALSE(repository->find(profile).has_value());
   const auto recreated = repository->create(profile);
-  EXPECT_EQ(recreated, repository->find(profile).id());
+  EXPECT_EQ(recreated, repository->find(profile).value().id());
 }
 
 TEST_F(BrewProfilesRepositoryTest, FindByProfileRequiresEveryFieldAndStepOrderToMatch)
@@ -150,7 +185,7 @@ TEST_F(BrewProfilesRepositoryTest, FindByProfileRequiresEveryFieldAndStepOrderTo
     SCOPED_TRACE(field);
     auto changed = profile;
     mutate(changed);
-    EXPECT_THROW(repository->find(changed), std::system_error);
+    EXPECT_FALSE(repository->find(changed).has_value());
   };
   expectMissing("name", [](auto& p) { p.set_name("espresso"); });
   expectMissing("temperature", [](auto& p) { p.set_temperature(94'000); });
@@ -170,7 +205,7 @@ TEST_F(BrewProfilesRepositoryTest, FindByProfileRequiresEveryFieldAndStepOrderTo
   });
   expectMissing("advance condition value",
                 [](auto& p) { p.mutable_steps(0)->mutable_advancecondition()->set_value(10.5F); });
-  EXPECT_EQ(id, repository->find(profile).id());
+  EXPECT_EQ(id, repository->find(profile).value().id());
 }
 
 TEST_F(BrewProfilesRepositoryTest, FindByProfileDistinguishesAbsentAndDefaultConditions)
@@ -179,21 +214,23 @@ TEST_F(BrewProfilesRepositoryTest, FindByProfileDistinguishesAbsentAndDefaultCon
   profile.set_name("Minimal");
   profile.add_steps();
   const auto id = repository->create(profile);
-  EXPECT_EQ(profile.SerializeAsString(), repository->find(profile).profile().SerializeAsString());
+  EXPECT_EQ(profile.SerializeAsString(), repository->find(profile).value().profile().SerializeAsString());
 
   auto withStop = profile;
   withStop.mutable_stopcondition();
-  EXPECT_THROW(repository->find(withStop), std::system_error);
+  EXPECT_FALSE(repository->find(withStop).has_value());
   auto withAdvance = profile;
   withAdvance.mutable_steps(0)->mutable_advancecondition();
-  EXPECT_THROW(repository->find(withAdvance), std::system_error);
+  EXPECT_FALSE(repository->find(withAdvance).has_value());
 
   repository->update(id, withStop);
-  EXPECT_THROW(repository->find(profile), std::system_error);
-  EXPECT_EQ(withStop.SerializeAsString(), repository->find(withStop).profile().SerializeAsString());
+  EXPECT_FALSE(repository->find(profile).has_value());
+  EXPECT_EQ(withStop.SerializeAsString(),
+            repository->find(withStop).value().profile().SerializeAsString());
   repository->update(id, withAdvance);
-  EXPECT_THROW(repository->find(withStop), std::system_error);
-  EXPECT_EQ(withAdvance.SerializeAsString(), repository->find(withAdvance).profile().SerializeAsString());
+  EXPECT_FALSE(repository->find(withStop).has_value());
+  EXPECT_EQ(withAdvance.SerializeAsString(),
+            repository->find(withAdvance).value().profile().SerializeAsString());
 }
 
 TEST_F(BrewProfilesRepositoryTest, AbsentAndPresentDefaultConditionsRemainDistinct)
@@ -270,9 +307,9 @@ TEST_F(BrewProfilesRepositoryTest, FailedStepWritesRollBackCreateAndUpdate)
   EXPECT_THROW(repository->update(id, makeProfile("Replacement")), std::system_error);
   EXPECT_EQ(1, repository->find(FindBrewProfiles{}).profiles_size());
   EXPECT_EQ(original.SerializeAsString(), repository->get(id).SerializeAsString());
-  EXPECT_EQ(original.SerializeAsString(), repository->find(makeProfile()).SerializeAsString());
-  EXPECT_THROW(repository->find(makeProfile("Rejected")), std::system_error);
-  EXPECT_THROW(repository->find(makeProfile("Replacement")), std::system_error);
+  EXPECT_EQ(original.SerializeAsString(), repository->find(makeProfile()).value().SerializeAsString());
+  EXPECT_FALSE(repository->find(makeProfile("Rejected")).has_value());
+  EXPECT_FALSE(repository->find(makeProfile("Replacement")).has_value());
   sql("DROP TRIGGER fail_step");
   EXPECT_NO_THROW(repository->create(makeProfile("Accepted")));
   EXPECT_NO_THROW(repository->update(id, makeProfile("Replacement")));
@@ -284,8 +321,8 @@ TEST_F(BrewProfilesRepositoryTest, EraseCascadesStepsAndPreservesOtherProfiles)
 
   const auto first = repository->create(makeProfile("First"));
   const auto second = repository->create(makeProfile("Second"));
-  repository->erase(first);
-  EXPECT_THROW(repository->erase(first), std::system_error);
+  repository->erase(idList(first));
+  EXPECT_THROW(repository->erase(idList(first)), std::system_error);
   EXPECT_THROW(repository->get(first), std::system_error);
   EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(FindBrewProfiles{})));
   auto storage = makeStorage(path);
@@ -302,31 +339,69 @@ TEST_F(BrewProfilesRepositoryTest, ReopeningDatabasePreservesUpdatesAndDeletions
   const auto first = repository->create(makeProfile("First"));
   const auto second = repository->create(makeProfile("Second"));
   repository->update(second, makeProfile("Updated"));
-  repository->erase(first);
+  repository->erase(idList(first));
   auto original = repository->get(second);
+  EXPECT_EQ(4U, original.generation());
+  original.clear_generation();
   repository.reset();
   repository = std::make_unique<BrewProfilesRepository>(path);
   EXPECT_EQ(original.SerializeAsString(), repository->get(second).SerializeAsString());
-  EXPECT_EQ(original.SerializeAsString(), repository->find(makeProfile("Updated")).SerializeAsString());
-  EXPECT_THROW(repository->find(makeProfile("Second")), std::system_error);
-  EXPECT_THROW(repository->find(makeProfile("First")), std::system_error);
+  EXPECT_EQ(original.SerializeAsString(),
+            repository->find(makeProfile("Updated")).value().SerializeAsString());
+  EXPECT_FALSE(repository->find(makeProfile("Second")).has_value());
+  EXPECT_FALSE(repository->find(makeProfile("First")).has_value());
   EXPECT_THROW(repository->get(first), std::system_error);
   EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(FindBrewProfiles{})));
 }
 
-TEST_F(BrewProfilesRepositoryTest, PaginationUsesIdOrderAndZeroLimitMeansUnlimited)
+TEST_F(BrewProfilesRepositoryTest, PaginationUsesIdOrder)
 {
   const auto first = repository->create(makeProfile("Zebra"));
   const auto second = repository->create(makeProfile("Alpha"));
   const auto third = repository->create(makeProfile("Middle"));
   FindBrewProfiles query;
   EXPECT_EQ((std::vector<DatabaseId>{first, second, third}), ids(repository->find(query)));
-  query.set_offset(1);
+  query.set_limit(1);
+  const auto page = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{first}), ids(page));
+  ASSERT_FALSE(page.nextpagecursor().empty());
+  query.set_cursor(page.nextpagecursor());
+  query.set_limit(0);
   EXPECT_EQ((std::vector<DatabaseId>{second, third}), ids(repository->find(query)));
   query.set_limit(1);
-  EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(query)));
-  query.set_offset(3);
-  EXPECT_TRUE(ids(repository->find(query)).empty());
+  const auto next = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{second}), ids(next));
+  ASSERT_FALSE(next.nextpagecursor().empty());
+  query.set_cursor(next.nextpagecursor());
+  const auto last = repository->find(query);
+  EXPECT_EQ((std::vector<DatabaseId>{third}), ids(last));
+  EXPECT_TRUE(last.nextpagecursor().empty());
+}
+
+TEST_F(BrewProfilesRepositoryTest, PaginationCapsDefaultAndOversizedLimitsAt100)
+{
+  constexpr auto pageSize = 100;
+  std::vector<DatabaseId> firstPageIds;
+  for (int i = 0; i < pageSize; ++i) {
+    firstPageIds.push_back(repository->create(makeProfile("Profile " + std::to_string(i))));
+  }
+  const auto fullPage = repository->find(FindBrewProfiles{});
+  EXPECT_EQ(firstPageIds, ids(fullPage));
+  EXPECT_TRUE(fullPage.nextpagecursor().empty());
+
+  const auto remainingId = repository->create(makeProfile("Remaining"));
+  for (const auto requestedLimit : {uint64_t{0}, std::numeric_limits<uint64_t>::max()}) {
+    FindBrewProfiles query;
+    query.set_limit(requestedLimit);
+    const auto firstPage = repository->find(query);
+    EXPECT_EQ(firstPageIds, ids(firstPage));
+    ASSERT_FALSE(firstPage.nextpagecursor().empty());
+
+    query.set_cursor(firstPage.nextpagecursor());
+    const auto lastPage = repository->find(query);
+    EXPECT_EQ(std::vector{remainingId}, ids(lastPage));
+    EXPECT_TRUE(lastPage.nextpagecursor().empty());
+  }
 }
 
 TEST_F(BrewProfilesRepositoryTest, NamePatternsUseSqlLikeAndApplyBeforePagination)
@@ -340,9 +415,9 @@ TEST_F(BrewProfilesRepositoryTest, NamePatternsUseSqlLikeAndApplyBeforePaginatio
   query.set_namepattern("espresso%");
   EXPECT_EQ((std::vector<DatabaseId>{first, second}), ids(repository->find(query)));
   query.set_limit(1);
-  query.set_offset(1);
+  query.set_cursor(repository->find(query).nextpagecursor());
   EXPECT_EQ((std::vector<DatabaseId>{second}), ids(repository->find(query)));
-  query.set_offset(0);
+  query.clear_cursor();
   query.set_namepattern("");
   EXPECT_TRUE(ids(repository->find(query)).empty());
   query.set_namepattern("' OR 1=1 --");
@@ -384,14 +459,14 @@ TEST_F(BrewProfilesRepositoryTest, PreservesIdsAbove32BitsInGetAndFind)
   const auto id = repository->create(makeProfile());
   ASSERT_GT(id, std::numeric_limits<uint32_t>::max());
   EXPECT_EQ(id, repository->get(id).id());
-  EXPECT_EQ(id, repository->find(makeProfile()).id());
+  EXPECT_EQ(id, repository->find(makeProfile()).value().id());
   EXPECT_EQ((std::vector<DatabaseId>{id}), ids(repository->find(FindBrewProfiles{})));
   repository->update(id, makeProfile("Updated"));
   EXPECT_EQ(id, repository->get(id).id());
-  EXPECT_THROW(repository->find(makeProfile()), std::system_error);
-  EXPECT_EQ(id, repository->find(makeProfile("Updated")).id());
-  repository->erase(id);
-  EXPECT_THROW(repository->find(makeProfile("Updated")), std::system_error);
+  EXPECT_FALSE(repository->find(makeProfile()).has_value());
+  EXPECT_EQ(id, repository->find(makeProfile("Updated")).value().id());
+  repository->erase(idList(id));
+  EXPECT_FALSE(repository->find(makeProfile("Updated")).has_value());
   EXPECT_THROW(repository->get(id), std::system_error);
 }
 

@@ -54,8 +54,8 @@ Main system-wide parameters.
 `history_database_path`
 : String, optional. Absolute path or path relative to `daemon_data_directory` for the brew history database. Default: `brew_history.db`.
 
-`brew_history_sampling_interval`
-: TOML time, optional. Interval between metrics samples within a brew history entry. Default: `00:00:00.100`.
+`metrics_sampling_interval`
+: TOML time, optional. Positive sampling interval shared by live metrics and brew history. Default: `00:00:00.100`.
 
 `profiles_database_path`
 : String, optional. Absolute path or path relative to `daemon_data_directory` for the brew profiles database. Default: `profiles.db`.
@@ -68,8 +68,8 @@ The four data-file paths accept bare filenames and nested relative paths. Relati
 `gpio_chip`
 : String, optional. GPIO chip device path. Default: `/dev/gpiochip0`.
 
-`pid_state_monitoring_enabled`
-: Boolean, optional. Enables detailed diagnostic PID state publishing. Default: `false`.
+`pid_source`
+: String, optional. Selects the PID controller for live metrics. Values are `None` (default), `Brew`, `SteamPreheat` and `SteamActive`.
 
 ## `[service]`
 
@@ -257,6 +257,9 @@ Brew mode control parameters.
 
 `pressure`
 : Integer, optional. Default extraction pressure in millibars if user preset not found. Default: `9000`.
+
+`flush_pressure`
+: Integer, optional. Default utility flush pressure in millibars. Defaults to `12000`.
 
 `brew_temperature_window`
 : Integer, optional. Allowed temperature deviation around the target, in millidegrees Celsius. Default: `500`.

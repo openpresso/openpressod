@@ -25,6 +25,7 @@ public:
 
 private:
   static BrewProfile makeDefaultProfile(const OpenpressodConfig& config);
+  static void validateProfile(const BrewProfile& profile);
   static libopenpresso::step_target_t getStepTarget(const BrewStep& step);
   static libopenpresso::next_step_condition_t getStepCondition(const BrewStep& step);
   static libopenpresso::time_delta_t ToDuration(float value);

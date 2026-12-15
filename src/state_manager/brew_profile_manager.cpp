@@ -37,6 +37,29 @@ BrewProfile BrewProfileManager::makeDefaultProfile(const OpenpressodConfig& conf
   return defaultProfile;
 }
 
+void BrewProfileManager::validateProfile(const BrewProfile& profile)
+{
+  if (profile.steps().empty()) {
+    throw std::invalid_argument{"Brew profile has no steps"};
+  }
+  for (const auto& step : profile.steps()) {
+    if (step.targettype() != BrewStepTargetType_Pressure && step.targettype() != BrewStepTargetType_FlowRate) {
+      throw std::invalid_argument{"Invalid brew step target"};
+    }
+    if (step.has_advancecondition()) {
+      const auto type = step.advancecondition().type();
+      if (type != BrewStepAdvanceConditionType_TotalTime && type != BrewStepAdvanceConditionType_TotalWeight &&
+          type != BrewStepAdvanceConditionType_StepTime) {
+        throw std::invalid_argument{"Invalid brew step advance condition"};
+      }
+    }
+  }
+  if (profile.has_stopcondition() && profile.stopcondition().type() != StopConditionType_TotalTime &&
+      profile.stopcondition().type() != StopConditionType_TotalWeight) {
+    throw std::invalid_argument{"Invalid brew stop condition"};
+  }
+}
+
 void BrewProfileManager::loadSavedProfile()
 {
   std::ifstream inputFile{m_profilePath};
@@ -55,11 +78,14 @@ void BrewProfileManager::loadSavedProfile()
 
   spdlog::trace("Brew profile content:\n{}", content);
 
-  auto status = google::protobuf::util::JsonStringToMessage(content, &m_currentProfile);
+  BrewProfile profile;
+  auto status = google::protobuf::util::JsonStringToMessage(content, &profile);
   if (!status.ok()) {
     throw std::runtime_error{std::format("Failed to deserialize brew profile: {}", status.message())};
   }
 
+  validateProfile(profile);
+  m_currentProfile = std::move(profile);
   spdlog::debug("Brew profile \"{}\" loaded from file: {}", m_currentProfile.name(), m_profilePath.string());
 }
 
@@ -71,7 +97,7 @@ void BrewProfileManager::loadDefaultProfile()
 
 void BrewProfileManager::saveProfile(const BrewProfile& profile)
 {
-  m_currentProfile.CopyFrom(profile);
+  validateProfile(profile);
 
   std::string jsonOutput;
   google::protobuf::util::JsonPrintOptions options = {
@@ -94,11 +120,13 @@ void BrewProfileManager::saveProfile(const BrewProfile& profile)
   }
 
   outputFile << jsonOutput;
+  outputFile.close();
 
   if (outputFile.fail()) {
     throw std::runtime_error(std::format("Failed to write brew profile to file: {}",
                                          m_profilePath.string()));
   }
+  m_currentProfile.CopyFrom(profile);
 }
 
 const BrewProfile& BrewProfileManager::getProfile() const noexcept
@@ -136,7 +164,7 @@ libopenpresso::step_target_t BrewProfileManager::getStepTarget(const BrewStep& s
   case BrewStepTargetType_FlowRate:
     return ConstantFlow{static_cast<libopenpresso::milligrams_p_second_t>(step.targetvalue())};
   default:
-    throw std::runtime_error{"Brew step has no target"};
+    std::unreachable();
   }
 }
 
@@ -156,7 +184,7 @@ libopenpresso::next_step_condition_t BrewProfileManager::getStepCondition(const 
   case BrewStepAdvanceConditionType_StepTime:
     return OnStepTime{ToDuration(step.advancecondition().value())};
   default:
-    throw std::runtime_error{"Unknow advance condition"};
+    std::unreachable();
   }
 }
 
@@ -177,7 +205,7 @@ void BrewProfileManager::setAutoStopCondition(StateManager& stateManager) const
     stateManager.setAutoStopCondition(OnWeight{ToWeight(m_currentProfile.stopcondition().value())});
     break;
   default:
-    throw std::runtime_error{"Unknow stop condition"};
+    std::unreachable();
   }
 }
 

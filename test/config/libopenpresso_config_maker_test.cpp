@@ -209,6 +209,7 @@ TEST_F(LibopenpressoConfigMakerTest, PopulatesComponentConfigsCorrectly_FullConf
   auto steamPreheatCtrl = getComponent<libopenpresso::TemperaturePidControllerConfig>(
     deviceConfig, STEAM_PREHEAT_TEMPERATURE_CONTROLLER_LABEL);
   ASSERT_NE(nullptr, steamPreheatCtrl);
+  EXPECT_FALSE(steamPreheatCtrl->enablePidStateDump);
   EXPECT_FALSE(steamPreheatCtrl->flowCounter.has_value());
   EXPECT_FLOAT_EQ(daemonConfig.steamPreheatTemperatureControllerPidSettings().p,
                   steamPreheatCtrl->pidSettings.p);
@@ -216,6 +217,7 @@ TEST_F(LibopenpressoConfigMakerTest, PopulatesComponentConfigsCorrectly_FullConf
   auto steamActiveCtrl = getComponent<libopenpresso::TemperaturePidControllerConfig>(
     deviceConfig, STEAM_ACTIVE_TEMPERATURE_CONTROLLER_LABEL);
   ASSERT_NE(nullptr, steamActiveCtrl);
+  EXPECT_FALSE(steamActiveCtrl->enablePidStateDump);
   EXPECT_FALSE(steamActiveCtrl->flowCounter.has_value());
   EXPECT_FLOAT_EQ(daemonConfig.steamActiveTemperatureControllerPidSettings().p,
                   steamActiveCtrl->pidSettings.p);

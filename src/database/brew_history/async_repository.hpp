@@ -3,14 +3,17 @@
 
 #include "brew_history/brew_history_data.hpp"
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
 #include "repository.hpp"
 #include "utils/procedures_serial_executor.hpp"
 
+#include <functional>
 #include <future>
 #include <string>
 #include <utility>
 
 #include <openpresso_proto/brew_history.pb.h>
+#include <openpresso_proto/persistent_id.pb.h>
 
 namespace openpressod::db::brew_history
 {
@@ -29,7 +32,7 @@ public:
   template <typename Cb>
   void createEmptyEntry(Cb&& callback);
 
-  std::future<void> completeEntry(DatabaseId id, CompletedBrewHistoryEntry entry);
+  std::future<Generation> completeEntry(DatabaseId id, CompletedBrewHistoryEntry entry);
   template <typename Cb>
   void completeEntry(DatabaseId id, CompletedBrewHistoryEntry entry, Cb&& callback);
 
@@ -37,13 +40,15 @@ public:
   template <typename Cb>
   void get(DatabaseId id, Cb&& callback);
 
-  std::future<void> erase(DatabaseId id);
+  std::future<void> erase(PersistentIdList ids);
   template <typename Cb>
-  void erase(DatabaseId id, Cb&& callback);
+  void erase(PersistentIdList ids, Cb&& callback);
 
   std::future<BrewHistorySearchResult> find(FindBrewHistory query);
   template <typename Cb>
   void find(FindBrewHistory query, Cb&& callback);
+
+  std::future<void> setGenerationChangeCallback(std::function<void(Generation)> callback);
 
 private:
   BrewHistoryRepository m_repository;
@@ -72,9 +77,10 @@ inline void AsyncBrewHistoryRepository::get(DatabaseId id, Cb&& callback)
 }
 
 template <typename Cb>
-inline void AsyncBrewHistoryRepository::erase(DatabaseId id, Cb&& callback)
+inline void AsyncBrewHistoryRepository::erase(PersistentIdList ids, Cb&& callback)
 {
-  m_executor.executeWithCallback(&BrewHistoryRepository::erase, std::forward<Cb>(callback), &m_repository, id);
+  m_executor.executeWithCallback(
+    &BrewHistoryRepository::erase, std::forward<Cb>(callback), &m_repository, std::move(ids));
 }
 
 template <typename Cb>

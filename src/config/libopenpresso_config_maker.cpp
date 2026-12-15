@@ -292,7 +292,7 @@ LibopenpressoConfigMaker::config_entry_t LibopenpressoConfigMaker::makeBrewTempe
       .powerController = HEATER_POWER_CONTROLLER_LABEL,
       .sensor = TEMPERATURE_SENSOR_LABEL,
       .pidSettings = m_daemonConfig.brewTemperatureControllerPidSettings(),
-      .enablePidStateDump = m_daemonConfig.pidStateMonitoringEnabled(),
+      .enablePidStateDump = m_daemonConfig.pidSource() == PidSource::Brew,
       .flowCounter = INTERNAL_FLOW_SENSOR_LABEL,
     },
   };
@@ -306,7 +306,7 @@ LibopenpressoConfigMaker::config_entry_t LibopenpressoConfigMaker::makeSteamPreh
       .powerController = HEATER_POWER_CONTROLLER_LABEL,
       .sensor = TEMPERATURE_SENSOR_LABEL,
       .pidSettings = m_daemonConfig.steamPreheatTemperatureControllerPidSettings(),
-      .enablePidStateDump = m_daemonConfig.pidStateMonitoringEnabled(),
+      .enablePidStateDump = m_daemonConfig.pidSource() == PidSource::SteamPreheat,
       .flowCounter = std::nullopt,
     },
   };
@@ -320,7 +320,7 @@ LibopenpressoConfigMaker::config_entry_t LibopenpressoConfigMaker::makeSteamActi
       .powerController = HEATER_POWER_CONTROLLER_LABEL,
       .sensor = TEMPERATURE_SENSOR_LABEL,
       .pidSettings = m_daemonConfig.steamActiveTemperatureControllerPidSettings(),
-      .enablePidStateDump = m_daemonConfig.pidStateMonitoringEnabled(),
+      .enablePidStateDump = m_daemonConfig.pidSource() == PidSource::SteamActive,
       .flowCounter = std::nullopt,
     },
   };

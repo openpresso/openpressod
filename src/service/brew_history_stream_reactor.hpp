@@ -2,18 +2,14 @@
 #define BREW_HISTORY_STREAM_REACTOR_HPP
 
 #include "database/database_id.hpp"
+#include "database/state_versioning.hpp"
+#include "streaming_reactor.hpp"
 
-#include <atomic>
 #include <chrono>
-#include <condition_variable>
-#include <cstdint>
 #include <list>
-#include <mutex>
 #include <ranges>
-#include <thread>
 #include <utility>
 
-#include <grpcpp/support/server_callback.h>
 #include <openpresso_proto/brew_history.pb.h>
 #include <openpresso_proto/brew_profile.pb.h>
 
@@ -22,18 +18,10 @@ namespace openpressod
 
 class BrewHistoryManager;
 
-class BrewHistoryStreamReactor final : public grpc::ServerWriteReactor<BrewHistoryStream> {
-  enum class WriteStatus : uint8_t {
-    Idle,
-    InProgress,
-    Failed,
-  };
-
+class BrewHistoryStreamReactor final : public StreamingReactor<BrewHistoryStream> {
 public:
   explicit BrewHistoryStreamReactor(BrewHistoryManager* owner, DatabaseId brewId);
 
-  void OnWriteDone(bool ok) override;
-  void OnCancel() override;
   void OnDone() override;
 
   DatabaseId brewId() const noexcept;
@@ -55,31 +43,28 @@ public:
     pushMessage(makeSample(sampleData));
   }
 
-  void sendBrewStop();
+  void sendBrewStop(db::Generation generation);
   void sendEntryNotFound();
 
   template <std::ranges::input_range R>
   void sendCompletedBrew(std::chrono::steady_clock::duration samplingInterval,
                          std::chrono::system_clock::time_point startPoint,
                          BrewProfile profile,
-                         const R& samples)
+                         const R& samples,
+                         db::Generation generation)
   {
     std::list<BrewHistoryStream> queue = {makeBrewStart(samplingInterval, startPoint, std::move(profile))};
     queue.splice(queue.end(), makeSamples(samples));
-    queue.push_back(makeBrewStop());
-    pushMessages(std::move(queue));
+    queue.push_back(makeBrewStop(generation));
+    pushMessages(std::move(queue), true);
   }
 
 private:
-  void pushMessages(std::list<BrewHistoryStream>&& messagesQueue);
-  void pushMessage(BrewHistoryStream message);
-  void worker();
-
   static BrewHistoryStream makeBrewStart(std::chrono::steady_clock::duration samplingInterval,
                                          std::chrono::system_clock::time_point startPoint,
                                          BrewProfile profile);
 
-  static BrewHistoryStream makeBrewStop();
+  static BrewHistoryStream makeBrewStop(db::Generation generation);
 
   template <typename T>
   static BrewHistoryStream makeSample(const T& sampleData)
@@ -103,14 +88,7 @@ private:
 
 private:
   DatabaseId m_brewId;
-  std::atomic<WriteStatus> m_writeStatus = WriteStatus::Idle;
   BrewHistoryManager* m_owner;
-  std::mutex m_queueLock;
-  std::condition_variable m_queueCv;
-  bool m_cancelled = false;
-  bool m_notFound = false;
-  std::list<BrewHistoryStream> m_messagesQueue;
-  std::thread m_worker;
 };
 
 } // namespace openpressod

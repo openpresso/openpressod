@@ -1,11 +1,13 @@
 #ifndef STATE_MANAGER_HPP
 #define STATE_MANAGER_HPP
 
+#include "flush_brew_manager.hpp"
 #include "status_manager.hpp"
 
 #include <functional>
 #include <memory>
 #include <ranges>
+#include <stdexcept>
 #include <utility>
 
 #include <libopenpresso/interfaces/brew_profiler.hpp>
@@ -23,6 +25,11 @@ class WeightSensor;
 namespace openpressod
 {
 
+class BrewStartRejected : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
+
 class StateManager {
   using core_ptr_t = std::shared_ptr<libopenpresso::interfaces::LibopenpressoCore>;
   using brew_profiler_ptr_t = std::shared_ptr<libopenpresso::interfaces::BrewProfiler>;
@@ -35,9 +42,11 @@ public:
   bool getPowerState() const noexcept;
   void setPowerState(bool state);
 
-  bool getBrewState() const noexcept;
+  BrewStatus getBrewStatus() const noexcept;
   void startBrew();
-  void stopBrew();
+  void startFlush();
+  void stop() noexcept;
+  void profilerStopReceived() noexcept;
 
   bool getSteamModeState() const noexcept;
   void setSteamModeState(bool state);
@@ -46,6 +55,7 @@ public:
 
   void setBrewTemperature(libopenpresso::millidegrees_t temperature);
   void setSteamTemperature(libopenpresso::millidegrees_t temperature);
+  void setFlushPressure(libopenpresso::millibars_t pressure);
 
   HeatingStatus heatingStatus() const noexcept;
 
@@ -80,7 +90,9 @@ public:
 private:
   bool m_power = false;
   bool m_steam = false;
+  bool m_profilerStopWaiting = false;
   brew_profiler_ptr_t m_brewProfiler;
+  FlushBrewManager m_flushManager;
   temperature_controller_ptr_t m_brewTemperatureController;
   temperature_controller_ptr_t m_steamController;
   weight_sensor_ptr_t m_weightSensor;
