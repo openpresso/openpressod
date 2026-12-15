@@ -823,7 +823,8 @@ TEST_F(DatabaseRpcTest, ActivatePersistentProfileLoadsLatestDatabaseVersion)
   ASSERT_TRUE(updateProfile(id, replacement).ok());
   EXPECT_EQ(profile.SerializeAsString(), getActiveProfile().profile().SerializeAsString());
   ASSERT_TRUE(activateProfile(id).ok());
-  EXPECT_EQ(replacement.SerializeAsString(), getActiveProfile().persistent().profile().SerializeAsString());
+  EXPECT_EQ(replacement.SerializeAsString(),
+            getActiveProfile().persistent().profile().SerializeAsString());
 }
 
 TEST_F(DatabaseRpcTest, MissingPersistentProfileAndEmptyActivationLeaveActiveProfileUnchanged)
