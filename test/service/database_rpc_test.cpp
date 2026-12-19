@@ -877,9 +877,13 @@ TEST_F(DatabaseRpcTest, PersistentActivationDatabaseFailureReturnsInternalAndCan
   const auto id = createProfile(makeProfile("Stored"));
   const auto initial = getActiveProfile();
   sql(profilesPath, "ALTER TABLE profiles RENAME TO unavailable_profiles");
+  EXPECT_CALL(*brewController, setTargetTemperature(_)).Times(0);
+  EXPECT_CALL(*profiler, setSteps(_)).Times(0);
   EXPECT_EQ(grpc::StatusCode::INTERNAL, activateProfile(id).error_code());
-  EXPECT_EQ(initial.SerializeAsString(), getActiveProfile().SerializeAsString());
+  testing::Mock::VerifyAndClearExpectations(brewController.get());
+  testing::Mock::VerifyAndClearExpectations(profiler.get());
   sql(profilesPath, "ALTER TABLE unavailable_profiles RENAME TO profiles");
+  EXPECT_EQ(initial.SerializeAsString(), getActiveProfile().SerializeAsString());
   ASSERT_TRUE(activateProfile(id).ok());
   EXPECT_EQ(id, getActiveProfile().persistent().id());
 }

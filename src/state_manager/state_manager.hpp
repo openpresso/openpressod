@@ -41,7 +41,11 @@ class StateManager {
 public:
   StateManager(const core_ptr_t& core,
                std::unique_ptr<StatusManager>&& statusManager,
-               std::optional<std::string> screenTimeoutServiceName = std::nullopt);
+               std::optional<std::string> screenTimeoutServiceName);
+  StateManager(const StateManager&) = delete;
+  StateManager(StateManager&&) = delete;
+  auto operator=(const StateManager&) = delete;
+  auto operator=(StateManager&&) = delete;
   ~StateManager();
 
   bool getPowerState() const noexcept;

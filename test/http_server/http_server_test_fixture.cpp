@@ -54,8 +54,8 @@ int main(int argc, char** argv)
     ON_CALL(*core, getBrewProfiler(libopenpresso_config_labels::BREW_PROFILER_LABEL))
       .WillByDefault(Return(std::make_shared<NiceMock<MockBrewProfiler>>()));
 
-    auto stateManager =
-      std::make_unique<StateManager>(core, std::make_unique<StatusManager>(core, config, nullptr));
+    auto stateManager = std::make_unique<StateManager>(
+      core, std::make_unique<StatusManager>(core, config, nullptr), std::nullopt);
     auto sampler = std::make_shared<MetricsSampler>(core, config);
     auto profiles = std::make_shared<db::brew_profiles::AsyncBrewProfilesRepository>(":memory:");
     auto history = std::make_shared<db::brew_history::AsyncBrewHistoryRepository>(":memory:");

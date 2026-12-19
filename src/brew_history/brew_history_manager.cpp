@@ -115,7 +115,8 @@ void BrewHistoryManager::doStartBrew(DatabaseId brewId, BrewProfile profile)
   m_profile = std::move(profile);
 }
 
-void BrewHistoryManager::doStopBrew()
+// NOLINTNEXTLINE(bugprone-exception-escape)
+void BrewHistoryManager::doStopBrew() noexcept
 {
   if (!m_brewId.has_value()) {
     return;

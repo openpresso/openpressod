@@ -6,6 +6,7 @@
 #include <system_error>
 
 #include <spdlog/spdlog.h>
+#include <systemd/sd-bus-protocol.h>
 #include <systemd/sd-bus.h>
 
 namespace openpressod
