@@ -3,27 +3,24 @@
 
 #include "async_events_dispatcher/async_events_dispatcher.hpp"
 #include "openppressod_service_impl.hpp"
-#include "state_manager/brew_timer.hpp"
 
 #include <memory>
 
 #include <grpcpp/grpcpp.h>
-#include <libopenpresso/interfaces/libopenpresso_core.hpp>
 
 namespace openpressod
 {
 
 class OpenpressodConfig;
 class AsyncEventDispatcher;
-class BrewTimer;
+class MetricsSampler;
 class BrewHistoryManager;
 
 class ServiceManager {
 public:
   ServiceManager(std::shared_ptr<AsyncEventDispatcher> dispatcher,
                  std::shared_ptr<BrewHistoryManager> brewHistoryManager,
-                 libopenpresso::CorePtr core,
-                 std::shared_ptr<const BrewTimer> brewTimer,
+                 std::shared_ptr<MetricsSampler> sampler,
                  std::shared_ptr<db::brew_profiles::AsyncBrewProfilesRepository> profilesRepository,
                  std::shared_ptr<db::brew_history::AsyncBrewHistoryRepository> historyRepository,
                  const OpenpressodConfig& config);

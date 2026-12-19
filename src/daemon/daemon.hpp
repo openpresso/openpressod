@@ -8,6 +8,8 @@
 #include <memory>
 #include <string>
 
+#include <libopenpresso/interfaces/libopenpresso_core.hpp>
+
 namespace openpressod
 {
 
@@ -32,6 +34,9 @@ private:
     const OpenpressodConfig& config);
 
 private:
+  // The core owns the GPIO event thread that feeds sensors and buttons.
+  // Keep it alive until all consumers have unregistered their callbacks.
+  libopenpresso::CorePtr m_core;
   std::unique_ptr<ButtonsCallbackRegistrator> m_buttonsHandler;
   std::unique_ptr<ServiceManager> m_service;
   std::unique_ptr<HttpServer> m_httpServer;

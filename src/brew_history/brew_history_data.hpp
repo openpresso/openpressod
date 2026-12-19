@@ -1,6 +1,8 @@
 #ifndef BREW_HISTORY_DATA_HPP
 #define BREW_HISTORY_DATA_HPP
 
+#include "database/state_versioning.hpp"
+
 #include <chrono>
 #include <cstddef>
 #include <vector>
@@ -23,6 +25,7 @@ struct CompletedBrewHistoryEntry {
   std::chrono::steady_clock::duration samplingInterval;
   BrewProfile profile;
   std::vector<BrewHistoryEntrySampleData> samples;
+  db::Generation generation = 0;
 };
 
 } // namespace openpressod
