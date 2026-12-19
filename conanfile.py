@@ -65,7 +65,7 @@ class openpressod(ConanFile):
         self.requires("boost/1.91.0")
             
         self.requires("libopenpresso/0.0.0-11-g2e2665b", options = { "min_log_level": "trace" })
-        self.requires("openpresso_proto/0.0.0-28-gd9dcc83-feat-cursor-pagination-sorting-flush-mode")
+        self.requires("openpresso_proto/0.0.0-23-g4c1d418")
         
     def generate(self):
         major, minor, patch = self.__version_components()
