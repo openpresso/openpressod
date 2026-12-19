@@ -160,7 +160,7 @@ protected:
       OpenpressodConfig::fromString("[global]\ndaemon_data_directory = '" + directory.string() + "'\n");
     auto leds = std::make_unique<LedsHandler>(core);
     auto status = std::make_unique<StatusManager>(core, config, std::move(leds));
-    auto state = std::make_unique<StateManager>(core, std::move(status));
+    auto state = std::make_unique<StateManager>(core, std::move(status), std::nullopt);
     auto profileManager = std::make_unique<BrewProfileManager>(config);
     profileManager->loadDefaultProfile();
     auto settings = std::make_unique<UserSettingsManager>(config);

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <toml.hpp>
 
@@ -41,6 +42,7 @@ public:
   libopenpresso::pin_number_t mainsZeroCrossPin() const;
   PidSource pidSource() const;
   std::chrono::steady_clock::duration metricsSamplingInterval() const;
+  std::optional<std::string> screenTimeoutServiceName() const;
 
   // [service]
   bool socketEnable() const;

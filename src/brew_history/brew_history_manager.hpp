@@ -46,7 +46,7 @@ private:
   void doRemoveStreamReactor(const BrewHistoryStreamReactor* reactor);
 
   void doStartBrew(DatabaseId brewId, BrewProfile profile);
-  void doStopBrew();
+  void doStopBrew() noexcept;
 
   void doPushSample(BrewHistoryEntrySampleData sample);
   void unsubscribe() noexcept;

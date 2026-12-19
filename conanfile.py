@@ -63,6 +63,7 @@ class openpressod(ConanFile):
         self.requires("grpc/1.69.0")
         self.requires("grpc_web_proxy/0.0.2")
         self.requires("boost/1.91.0")
+        self.requires("libsystemd/262.2")
             
         self.requires("libopenpresso/0.0.0-11-g2e2665b", options = { "min_log_level": "trace" })
         self.requires("openpresso_proto/0.0.0-23-g4c1d418")

@@ -6,8 +6,10 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include <libopenpresso/interfaces/brew_profiler.hpp>
@@ -37,7 +39,14 @@ class StateManager {
   using weight_sensor_ptr_t = std::shared_ptr<libopenpresso::interfaces::WeightSensor>;
 
 public:
-  StateManager(const core_ptr_t& core, std::unique_ptr<StatusManager>&& statusManager);
+  StateManager(const core_ptr_t& core,
+               std::unique_ptr<StatusManager>&& statusManager,
+               std::optional<std::string> screenTimeoutServiceName);
+  StateManager(const StateManager&) = delete;
+  StateManager(StateManager&&) = delete;
+  auto operator=(const StateManager&) = delete;
+  auto operator=(StateManager&&) = delete;
+  ~StateManager();
 
   bool getPowerState() const noexcept;
   void setPowerState(bool state);
@@ -97,6 +106,7 @@ private:
   temperature_controller_ptr_t m_steamController;
   weight_sensor_ptr_t m_weightSensor;
   std::unique_ptr<StatusManager> m_statusManager;
+  std::optional<std::string> m_screenTimeoutServiceName;
 };
 
 } // namespace openpressod

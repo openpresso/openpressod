@@ -49,6 +49,9 @@ Main system-wide parameters.
 | `i2c_bus` | String | No | `/dev/i2c-0` | I²C bus device path. |
 | `gpio_chip` | String | No | `/dev/gpiochip0` | GPIO chip device path. |
 | `pid_source` | String | No | `"None"` | Selects PID data for live metrics. Use `None`, `Brew`, `SteamPreheat` or `SteamActive`. |
+| `screen_timeout_service` | String | No | — | Name of a system-wide systemd service, for example `screen-timeout.service`. |
+
+When configured, the daemon requests a start at startup. If systemd accepts the request, the daemon stops the service when the machine powers on, starts it when the machine powers off, and stops it on daemon exit. The deployment administrator must grant the daemon account permission to start and stop the configured unit.
 
 All metrics clients receive the same readings at the configured interval. Sampling pauses when no client is connected and no brew is active. History records readings from the first active profile step onward. A step shorter than the interval can be missed, and a short brew can have no samples.
 
