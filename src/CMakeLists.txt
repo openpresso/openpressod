@@ -8,6 +8,7 @@ find_package(openpresso_proto REQUIRED)
 find_package(libopenpresso REQUIRED)
 find_package(grpc_web_proxy CONFIG REQUIRED)
 find_package(Boost CONFIG REQUIRED COMPONENTS url)
+find_package(libsystemd REQUIRED)
 
 add_library(openpressod_objects OBJECT)
 target_link_libraries(openpressod_objects PUBLIC
@@ -21,6 +22,7 @@ target_link_libraries(openpressod_objects PUBLIC
     libopenpresso::libopenpresso
     grpcwebproxy::grpc_web_proxy
     Boost::url
+    libsystemd::libsystemd
 )
 
 add_executable(openpressod)

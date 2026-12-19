@@ -39,7 +39,8 @@ Daemon::Daemon(const std::string& configPath)
   m_core = libopenpresso::getCore(deviceConfig);
   auto leds = std::make_unique<LedsHandler>(m_core);
   auto statusManager = std::make_unique<StatusManager>(m_core, config, std::move(leds));
-  auto stateManager = std::make_unique<StateManager>(m_core, std::move(statusManager));
+  auto stateManager =
+    std::make_unique<StateManager>(m_core, std::move(statusManager), config.screenTimeoutServiceName());
   auto profileManager = setupBrewProfileManager(config);
   auto settingsManager = setupUserSettingsManager(config);
   auto sampler = std::make_shared<MetricsSampler>(m_core, config);

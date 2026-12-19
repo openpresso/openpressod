@@ -2,10 +2,13 @@
 
 #include "config/libopenpresso_config_labels.hpp"
 #include "state_manager/status_manager.hpp"
+#include "utils/systemd_control.hpp"
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 #include <libopenpresso/interfaces/brew_profiler.hpp>      // IWYU pragma: keep
@@ -18,7 +21,9 @@
 
 using namespace openpressod;
 
-StateManager::StateManager(const core_ptr_t& core, std::unique_ptr<StatusManager>&& statusManager)
+StateManager::StateManager(const core_ptr_t& core,
+                           std::unique_ptr<StatusManager>&& statusManager,
+                           std::optional<std::string> screenTimeoutServiceName)
 : m_steam{core->getLogicalInput(libopenpresso_config_labels::STEAM_BUTTON_LABEL)->getState()}
 , m_brewProfiler{core->getBrewProfiler(libopenpresso_config_labels::BREW_PROFILER_LABEL)}
 , m_flushManager{core}
@@ -30,6 +35,16 @@ StateManager::StateManager(const core_ptr_t& core, std::unique_ptr<StatusManager
 , m_statusManager{std::move(statusManager)}
 {
   spdlog::debug("State manager created");
+  if (screenTimeoutServiceName && setSystemdServiceState(*screenTimeoutServiceName, true)) {
+    m_screenTimeoutServiceName = std::move(screenTimeoutServiceName);
+  }
+}
+
+StateManager::~StateManager()
+{
+  if (m_screenTimeoutServiceName) {
+    setSystemdServiceState(*m_screenTimeoutServiceName, false);
+  }
 }
 
 bool StateManager::getPowerState() const noexcept
@@ -63,6 +78,9 @@ void StateManager::setPowerState(bool state)
   }
 
   m_power = state;
+  if (m_screenTimeoutServiceName) {
+    setSystemdServiceState(*m_screenTimeoutServiceName, !state);
+  }
 }
 
 BrewStatus StateManager::getBrewStatus() const noexcept

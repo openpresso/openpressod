@@ -16,6 +16,7 @@
 # profiles_database_path = "profiles.db" # Optional
 # i2c_bus = "/dev/i2c-0" # Optional
 # gpio_chip = "/dev/gpiochip0" # Optional
+# screen_timeout_service = "screen-timeout.service" # Optional systemd unit name
 
 [service]
 # socket_enable = true # Optional

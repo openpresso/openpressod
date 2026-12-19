@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <toml.hpp>
@@ -58,13 +59,20 @@ std::filesystem::path OpenpressodConfig::profilesDatabasePath() const
 std::chrono::steady_clock::duration OpenpressodConfig::metricsSamplingInterval() const
 {
   const auto interval =
-    m_config.contains("global") && m_config.at("global").contains("metrics_sampling_interval")
-      ? toml::find<std::chrono::milliseconds>(m_config, "global", "metrics_sampling_interval")
-      : DEFAULT_METRICS_SAMPLING_INTERVAL;
+    toml::find_or(m_config, "global", "metrics_sampling_interval", DEFAULT_METRICS_SAMPLING_INTERVAL);
   if (interval <= std::chrono::milliseconds::zero()) {
     throw std::invalid_argument{"metrics_sampling_interval must be positive"};
   }
   return interval;
+}
+
+std::optional<std::string> OpenpressodConfig::screenTimeoutServiceName() const
+{
+  const auto serviceName = toml::find_or(m_config, "global", "screen_timeout_service", toml::value{});
+  if (serviceName.is_empty()) {
+    return std::nullopt;
+  }
+  return toml::get<std::string>(serviceName);
 }
 
 PidSource OpenpressodConfig::pidSource() const

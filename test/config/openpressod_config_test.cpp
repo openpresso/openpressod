@@ -35,6 +35,7 @@ TEST(OpenpressodConfig, DefaultValues)
   EXPECT_EQ("/dev/gpiochip0", config.gpioChip());
   EXPECT_EQ(openpressod::PidSource::None, config.pidSource());
   EXPECT_EQ(100ms, config.metricsSamplingInterval());
+  EXPECT_EQ(std::nullopt, config.screenTimeoutServiceName());
 
   // [service] defaults
   EXPECT_TRUE(config.socketEnable());
@@ -91,6 +92,18 @@ TEST(OpenpressodConfig, DefaultValues)
   EXPECT_EQ(2500U, config.steamPressureThreshold());
   EXPECT_EQ(155'000, config.steamTemperature());
   EXPECT_EQ(500, config.steamRefillFlow());
+}
+
+TEST(OpenpressodConfig, ScreenTimeoutService)
+{
+  const auto config = OpenpressodConfig::fromString(R"(
+[global]
+screen_timeout_service = "screen-timeout.service"
+)");
+  EXPECT_EQ(std::optional<std::string>{"screen-timeout.service"}, config.screenTimeoutServiceName());
+
+  const auto configWithoutService = OpenpressodConfig::fromString("[global]");
+  EXPECT_EQ(std::nullopt, configWithoutService.screenTimeoutServiceName());
 }
 
 TEST(OpenpressodConfig, CustomDataDirectoryForDefaultFiles)

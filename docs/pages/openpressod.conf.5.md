@@ -71,6 +71,9 @@ The four data-file paths accept bare filenames and nested relative paths. Relati
 `pid_source`
 : String, optional. Selects the PID controller for live metrics. Values are `None` (default), `Brew`, `SteamPreheat` and `SteamActive`.
 
+`screen_timeout_service`
+: String, optional. Name of a system-wide systemd service, for example `screen-timeout.service`. If systemd accepts the daemon's request to start the unit at startup, the daemon stops the service on machine power-on, starts it on machine power-off, and stops it on daemon exit. The deployment administrator must grant the daemon account permission to start and stop the configured unit.
+
 ## `[service]`
 
 Communication interface parameters.
