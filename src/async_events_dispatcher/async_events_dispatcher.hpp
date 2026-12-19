@@ -119,7 +119,7 @@ private:
   void doStop();
   void profilerStopCallback();
   void doNotifyBrewStepChange(step_index_t step);
-  ActiveBrewProfile activeBrewProfile() const;
+  ActiveBrewProfile getActiveBrewProfile() const;
   void publishActiveBrewProfile(bool force);
   void sendInitialState(const std::unique_ptr<EventsStreamReactor>& sink);
   void brewCallback(std::variant<step_index_t, stopped_flag_t> step);
@@ -154,7 +154,7 @@ inline void AsyncEventDispatcher::resetWeight(Cb&& callback)
 template <typename Cb>
 inline void AsyncEventDispatcher::getBrewProfile(Cb&& callback)
 {
-  m_executor.executeWithCallback(&AsyncEventDispatcher::activeBrewProfile, std::forward<Cb>(callback), this);
+  m_executor.executeWithCallback(&AsyncEventDispatcher::getActiveBrewProfile, std::forward<Cb>(callback), this);
 }
 
 template <typename Cb>

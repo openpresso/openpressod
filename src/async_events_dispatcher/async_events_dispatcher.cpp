@@ -228,12 +228,12 @@ void AsyncEventDispatcher::doSetSteamModeState(bool state)
   }
 }
 
-ActiveBrewProfile AsyncEventDispatcher::activeBrewProfile() const
+ActiveBrewProfile AsyncEventDispatcher::getActiveBrewProfile() const
 {
   const auto& profile = m_brewProfileManager->getProfile();
   ActiveBrewProfile active;
   if (auto match = m_profilesRepository->find(profile).get()) {
-    *active.mutable_persistent() = std::move(*match);
+    *active.mutable_persistent() = std::move(match.value());
   }
   else {
     active.mutable_profile()->CopyFrom(profile);
@@ -243,7 +243,7 @@ ActiveBrewProfile AsyncEventDispatcher::activeBrewProfile() const
 
 void AsyncEventDispatcher::publishActiveBrewProfile(bool force)
 {
-  const auto active = activeBrewProfile();
+  const auto active = getActiveBrewProfile();
   const auto id = active.has_persistent() ? std::optional{active.persistent().id()} : std::nullopt;
   if (std::exchange(m_reportedProfileId, id) != id || force) {
     for (auto&& sink : m_eventsSinks) {
@@ -281,7 +281,7 @@ void AsyncEventDispatcher::sendInitialState(const std::unique_ptr<EventsStreamRe
     sink->notifyChanged(state);
   }
 
-  sink->notifyChanged(activeBrewProfile());
+  sink->notifyChanged(getActiveBrewProfile());
   sink->notifyChanged(m_userSettings->getSettings());
 
   {
